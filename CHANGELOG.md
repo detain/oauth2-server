@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods (PR #1537)
+
 ## [9.5.0] - 2026-11-20
 
 ### Added
