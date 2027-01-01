@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use Laminas\Diactoros\ServerRequest;
 use Lcobucci\JWT\Configuration;
+use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
@@ -372,5 +373,37 @@ class BearerTokenValidatorTest extends TestCase
         openssl_sign($jwt, $signature, (string) file_get_contents(__DIR__ . '/../Stubs/private.key'), OPENSSL_ALGO_SHA256);
 
         return $jwt . '.' . $encode($signature);
+    }
+
+    /**
+     * lcobucci/jwt 5.6.0 raises a TypeError for these. Dates are parsed before the signature is verified.
+     */
+    #[DataProvider('malformedDateProvider')]
+    public function testBearerTokenValidatorRejectsMalformedDates(string $claims): void
+    {
+        $validator = new BearerTokenValidator($this->createMock(AccessTokenRepositoryInterface::class));
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $encoder = new JoseEncoder();
+        $jwt = $encoder->base64UrlEncode('{"alg":"RS256","typ":"JWT"}')
+            . '.' . $encoder->base64UrlEncode($claims)
+            . '.' . $encoder->base64UrlEncode('signature');
+
+        $this->expectException(OAuthServerException::class);
+        $this->expectExceptionCode(9);
+
+        $validator->validateAuthorization((new ServerRequest())->withHeader('authorization', 'Bearer ' . $jwt));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function malformedDateProvider(): array
+    {
+        return [
+            'list' => ['{"exp":[]}'],
+            'object' => ['{"nbf":{"a":1}}'],
+            'null' => ['{"iat":null}'],
+        ];
     }
 }

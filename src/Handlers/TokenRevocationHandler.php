@@ -29,8 +29,11 @@ use function is_string;
  * Confidential clients must authenticate; public clients identify themselves with their client_id
  * (sections 2.1 and 5). Clients can only revoke tokens that were issued to them.
  *
- * A token that is invalid, expired, already revoked or owned by another client gets the same empty 200
- * response as a revoked one (section 2.2), so the endpoint does not tell whether a foreign token exists.
+ * A token that is invalid or already revoked gets the same empty 200 response as a token that is revoked now
+ * (section 2.2). So does a token that was issued to another client, which is not revoked. This deliberately
+ * deviates from section 2.1, which has the server refuse the request and inform the client: an error would
+ * tell the caller that the token it found or guessed is genuine.
+ *
  * Failures of the repositories are not caught: the application must turn them into a 5xx response,
  * preferably a 503, so that the client knows that the token still exists (section 2.2.1).
  *
@@ -66,7 +69,7 @@ class TokenRevocationHandler extends AbstractTokenHandler
      * The validity period is not enforced, by means of a leeway that exceeds any. A resource server may have a
      * leeway or a clock that differs from ours, and would still accept a token that looks expired or not yet
      * valid here. The client would be told that it is revoked. A validator set with setBearerTokenValidator()
-     * should tolerate such tokens too.
+     * should accept such tokens too. This does not affect introspection, which checks the validity period itself.
      */
     protected function createBearerTokenValidator(): BearerTokenValidatorInterface
     {
