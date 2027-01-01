@@ -116,7 +116,7 @@ class ImplicitGrant extends AbstractAuthorizeGrant
             $this->getQueryStringParameter('scope', $request, $this->defaultScope),
             $this->makeRedirectUri(
                 $redirectUri ?? $this->getClientRedirectUri($client),
-                $stateParameter !== null ? ['state' => $stateParameter] : [],
+                $this->withIssuer($stateParameter !== null ? ['state' => $stateParameter] : []),
                 $this->queryDelimiter
             )
         );
@@ -171,12 +171,12 @@ class ImplicitGrant extends AbstractAuthorizeGrant
             $response->setRedirectUri(
                 $this->makeRedirectUri(
                     $finalRedirectUri,
-                    [
+                    $this->withIssuer([
                         'access_token' => $accessToken->toString(),
                         'token_type'   => 'Bearer',
                         'expires_in'   => $accessToken->getExpiryDateTime()->getTimestamp() - time(),
                         'state'        => $authorizationRequest->getState(),
-                    ],
+                    ]),
                     $this->queryDelimiter
                 )
             );
@@ -189,9 +189,9 @@ class ImplicitGrant extends AbstractAuthorizeGrant
             'The user denied the request',
             $this->makeRedirectUri(
                 $finalRedirectUri,
-                [
+                $this->withIssuer([
                     'state' => $authorizationRequest->getState(),
-                ],
+                ]),
                 $this->queryDelimiter
             )
         );
