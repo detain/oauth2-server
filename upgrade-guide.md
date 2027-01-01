@@ -42,13 +42,46 @@ Every well-formed URI is accepted as a resource until you add a listener. See [R
 
 `BearerTokenValidator` now rejects JWTs without a `jti` or `scopes` claim, such as ID tokens that were signed with the same key. The access tokens of `AccessTokenTrait` have both. If your access token entity creates the JWT itself, make sure that they are there.
 
-It also rejects [JWT profile access tokens](/authorization-server/jwt-access-tokens/), which need `JwtProfileTokenValidator`.
+It also rejects:
+
+- JWTs without an audience (`aud`). Previously `oauth_client_id` was `null` for them.
+- Tokens that are bound to a key, which have a `cnf` claim with a `jkt` member, unless you enable [DPoP](/authorization-server/dpop/) on the resource server. This library only issues such tokens if you enable DPoP on the authorization server.
+- [JWT profile access tokens](/authorization-server/jwt-access-tokens/), which need `JwtProfileTokenValidator`.
 
 ### Device Code Grant
 
 - Confidential clients have to authenticate on the device authorization endpoint.
 - `completeDeviceAuthorizationRequest()` throws an `OAuthServerException` if the code is expired, revoked or already completed by another user. Previously it accepted them.
 - `persistDeviceCode()` is called when a client polls for a pending code, as before. Check that yours does not overwrite a decision that the user made in the meantime, see [Security hardening](/security-hardening/#device-codes).
+
+### Client Authentication
+
+These changes apply to the token endpoint and to every other endpoint where clients authenticate:
+
+- A confidential client that sends no secret now gets `invalid_client` with the status 401 (code 4). Previously it was `invalid_request` with the status 400 (code 3). The same goes for a request without a `client_id` whose `Authorization` header does not name a client. A request with neither still gets `invalid_request`.
+- The event `client.authentication.failed` is emitted for these requests too. If you lock out or slow down clients with it, expect more events.
+- **Requests with both a Basic header and a `client_secret` in the body are refused** with `invalid_request`, even if both are right. Previously the header was ignored. The same goes for a Basic header and a body with different client identifiers. Check your logs for such clients before you upgrade. The `client_id` alone may still be sent next to the header.
+- A Basic header that can't be decoded or has no user name is refused with `invalid_client`. Previously it was ignored if the body had credentials.
+- Requests with a `client_assertion` or `client_assertion_type` parameter are refused with `invalid_client`, unless you set a validator for them. Previously the parameters were ignored.
+
+See [Client authentication](/authorization-server/client-authentication/).
+
+### Scopes
+
+Scopes may only have the characters that [RFC 6749](https://tools.ietf.org/html/rfc6749#section-3.3) allows: printable ASCII except for the space, `"` and `\`. Others are refused with `invalid_scope` before the scope repository is asked. If you have scopes with other characters, such as umlauts, rename them before you upgrade.
+
+This also applies to authorization codes and refresh tokens that were issued earlier. A refresh token with such a scope is not used up by the failed request. The client can still use it if it sends a `scope` parameter without the affected scopes.
+
+### Keys
+
+- `AuthorizationServer`, `ResourceServer` and `TokenServer` throw a `LogicException` in the constructor if the key can't be used: an RSA key with less than 2048 bits, an [unsupported type of key](/installation/#which-keys-are-supported), a public key instead of a private one or the other way around. Previously the first request failed, after the access token had been stored. **If your access tokens are opaque or signed by your own code, such a key did no harm before.** Now you have to pass a supported one.
+- If you implement `CryptKeyInterface` yourself, `getKeyContents()` is now called in these constructors.
+- A key that can't be read is no longer shown in stack traces and PHP warnings. The path of a key file can't contain line breaks any more.
+- `CryptKey` raises a notice for a public key file only if everybody can write it. Previously it did for all public keys that everybody can read. If you turned off the check because of that, you can turn it on again.
+
+### Implicit Grant
+
+The second argument of `ImplicitGrant`, `$queryDelimiter`, is deprecated. Anything but `#` throws a `LogicException`, because access tokens must not be in the query string. Remove the argument.
 
 ### Errors of the Authorization Endpoint
 
@@ -58,7 +91,7 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 
 ### Dependencies
 
-`lcobucci/jwt` 5.6.3 or higher is required.
+`lcobucci/jwt` 5.6.3 or higher is required. `psr/http-factory` is a new direct dependency. It only has interfaces, for the new PSR-15 middleware.
 
 ### Other Changes to Existing Behaviour
 
