@@ -91,7 +91,7 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
     /**
      * The request URI of a pushed authorization request
      */
-    protected ?string $pushedRequestUri = null;
+    private ?string $pushedRequestUri = null;
 
     /**
      * The thumbprint of the DPoP key to bind the authorization code to (if provided)

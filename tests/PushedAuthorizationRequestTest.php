@@ -1345,4 +1345,15 @@ class PushedAuthorizationRequestTest extends TestCase
 
         self::assertSame($error->getPayload(), $exception->getPayload());
     }
+
+    public function testSubclassOfAuthorizationRequestMayHavePropertyOfTheSameName(): void
+    {
+        $authorizationRequest = new class () extends AuthorizationRequest {
+            public int $pushedRequestUri = 1;
+        };
+        $authorizationRequest->setPushedRequestUri('urn:example:request');
+
+        self::assertSame(1, $authorizationRequest->pushedRequestUri);
+        self::assertSame('urn:example:request', $authorizationRequest->getPushedRequestUri());
+    }
 }
