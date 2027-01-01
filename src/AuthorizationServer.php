@@ -441,6 +441,14 @@ class AuthorizationServer implements EmitterAwareInterface
     }
 
     /**
+     * Whether DPoP is required for all clients.
+     */
+    public function requiresDPoP(): bool
+    {
+        return $this->dpopProofValidator !== null && $this->dpopRequired;
+    }
+
+    /**
      * Get the validator for the DPoP proofs of clients. Null if DPoP is not enabled.
      */
     public function getDPoPProofValidator(): ?DPoPProofValidator

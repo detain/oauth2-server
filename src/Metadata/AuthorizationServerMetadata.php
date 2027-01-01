@@ -21,8 +21,11 @@ use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
+use League\OAuth2\Server\Grant\ImplicitGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use League\Uri\Exceptions\SyntaxError;
+use League\Uri\Uri;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 
@@ -35,7 +38,6 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function json_encode;
-use function parse_url;
 use function preg_match;
 use function rtrim;
 use function sprintf;
@@ -118,9 +120,12 @@ final class AuthorizationServerMetadata implements JsonSerializable
      * The values are read when this method is called, so call it after all
      * grants have been enabled and configured. It sets:
      *
-     * - grant_types_supported, from the identifiers of the enabled grants;
+     * - grant_types_supported, from the identifiers of the enabled grants, but without the implicit grant if DPoP is
+     *   required, because that grant is then refused;
      * - response_types_supported, response_modes_supported and code_challenge_methods_supported, from the
-     *   enabled grants that implement AuthorizationEndpointMetadataInterface;
+     *   enabled grants that implement AuthorizationEndpointMetadataInterface. Call the setters if a custom grant
+     *   uses the authorization endpoint without implementing it. If no other grant uses the endpoint,
+     *   response_types_supported is not set, and the document is refused until you do;
      * - token_endpoint_auth_methods_supported: client_secret_basic and client_secret_post, which the grants in
      *   this library accept, plus "none" if a grant is enabled that accepts public clients, and private_key_jwt with
      *   its algorithms if there is a validator for client assertions. Call setTokenEndpointAuthMethodsSupported()
@@ -129,9 +134,11 @@ final class AuthorizationServerMetadata implements JsonSerializable
      *   uses the authorization endpoint (RFC 9207);
      * - require_pushed_authorization_requests, if that was required for all clients (RFC 9126).
      *
-     * The endpoint URLs are not known to the library and have to be set afterwards.
+     * The endpoint URLs are not known to the library and have to be set afterwards. That includes the device
+     * authorization endpoint if the device code grant is enabled: RFC 8628 section 4 makes it optional, so the document
+     * is not refused without it, but clients then cannot find out where to start.
      *
-     * @throws LogicException If no grant is enabled, the issuer is invalid, or a grant sends another issuer in its
+     * @throws LogicException If no usable grant is enabled, the issuer is invalid, a grant sends another issuer in its
      *                        authorization responses, which clients have to reject, or client assertions need
      *                        another audience
      */
@@ -143,8 +150,14 @@ final class AuthorizationServerMetadata implements JsonSerializable
         $codeChallengeMethods = [];
         $acceptsPublicClients = false;
         $issuers = [];
+        $responseTypesKnown = true;
 
         foreach ($server->getEnabledGrantTypes() as $grant) {
+            // It always refuses to work then, see AuthorizationServer::enableDPoP()
+            if ($grant instanceof ImplicitGrant && $server->requiresDPoP()) {
+                continue;
+            }
+
             $grantTypes[] = $grant->getIdentifier();
 
             if ($grant instanceof AuthorizationEndpointMetadataInterface) {
@@ -154,6 +167,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
                     ...$codeChallengeMethods,
                     ...array_values($grant->getSupportedCodeChallengeMethods()),
                 ];
+            } elseif ($grant instanceof AbstractAuthorizeGrant) {
+                $responseTypesKnown = false;
             }
 
             if ($grant instanceof AbstractAuthorizeGrant || $grant instanceof AuthorizationEndpointMetadataInterface) {
@@ -173,8 +188,12 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
         $metadata = (new self($issuer))
             ->setGrantTypesSupported($grantTypes)
-            ->setResponseTypesSupported($responseTypes)
             ->setCodeChallengeMethodsSupported($codeChallengeMethods);
+
+        // An empty list would state that the authorization endpoint is not used
+        if ($responseTypes !== [] || $responseTypesKnown) {
+            $metadata->setResponseTypesSupported($responseTypes);
+        }
 
         if ($responseModes !== []) {
             $metadata->setResponseModesSupported($responseModes);
@@ -285,6 +304,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
     public function setScopesSupported(array $scopes): self
     {
         foreach ($scopes as $scope) {
+            self::assertListValue('scopes_supported', $scope);
+
             // scope-token, RFC 6749 section 3.3
             if (preg_match('/^[\x21\x23-\x5B\x5D-\x7E]+$/D', $scope) !== 1) {
                 throw new InvalidArgumentException('scopes_supported must list one valid scope per element');
@@ -480,6 +501,7 @@ final class AuthorizationServerMetadata implements JsonSerializable
     public function setProtectedResources(array $resources): self
     {
         foreach ($resources as $resource) {
+            self::assertListValue('protected_resources', $resource);
             self::assertEndpoint('protected_resources', $resource);
         }
 
@@ -507,11 +529,16 @@ final class AuthorizationServerMetadata implements JsonSerializable
     }
 
     /**
-     * @param list<string> $algorithms The algorithms accepted for DPoP proofs (RFC 9449, section 5.1)
+     * @param string[] $algorithms The algorithms accepted for DPoP proofs (RFC 9449, section 5.1)
      */
     public function setDpopSigningAlgValuesSupported(array $algorithms): self
     {
-        return $this->setAdditionalMember('dpop_signing_alg_values_supported', $algorithms);
+        self::assertAlgorithms('dpop_signing_alg_values_supported', $algorithms);
+
+        return $this->setAdditionalMember(
+            'dpop_signing_alg_values_supported',
+            array_values(array_unique($algorithms))
+        );
     }
 
     /**
@@ -696,13 +723,23 @@ final class AuthorizationServerMetadata implements JsonSerializable
      */
     private function setAlgorithms(string $name, array $algorithms): self
     {
+        self::assertAlgorithms($name, $algorithms);
+
+        return $this->setList($name, $algorithms);
+    }
+
+    /**
+     * @param string[] $algorithms
+     */
+    private static function assertAlgorithms(string $name, array $algorithms): void
+    {
         foreach ($algorithms as $algorithm) {
+            self::assertListValue($name, $algorithm);
+
             if (strtolower($algorithm) === 'none') {
                 throw new InvalidArgumentException(sprintf('%s must not contain "none"', $name));
             }
         }
-
-        return $this->setList($name, $algorithms);
     }
 
     private function setEndpoint(string $name, string $url): self
@@ -722,10 +759,15 @@ final class AuthorizationServerMetadata implements JsonSerializable
         return $this->set($name, $url);
     }
 
-    private static function assertListValue(string $name, string $value): void
+    /**
+     * The array types are not checked by PHP, so the value can be anything.
+     *
+     * @phpstan-assert non-empty-string $value
+     */
+    private static function assertListValue(string $name, mixed $value): void
     {
-        if ($value === '') {
-            throw new InvalidArgumentException(sprintf('%s must not contain empty values', $name));
+        if (!is_string($value) || $value === '' || preg_match('//u', $value) !== 1) {
+            throw new InvalidArgumentException(sprintf('%s must only contain non-empty UTF-8 strings', $name));
         }
     }
 
@@ -756,14 +798,21 @@ final class AuthorizationServerMetadata implements JsonSerializable
     private static function assertUrl(string $name, string $url, array $schemes): void
     {
         // Only the characters of RFC 3986, so no whitespace, control characters or backslashes
-        $parts = preg_match('/^[A-Za-z0-9._~:\/?#\[\]@!$&\'()*+,;=%-]+$/D', $url) === 1 ? parse_url($url) : false;
+        if (preg_match('/^(?:[A-Za-z0-9._~:\/?#\[\]@!$&\'()*+,;=-]|%[0-9A-Fa-f]{2})+$/D', $url) !== 1) {
+            throw new InvalidArgumentException(sprintf('%s must be a valid URL', $name));
+        }
+
+        try {
+            $uri = Uri::new($url);
+        } catch (SyntaxError $exception) {
+            throw new InvalidArgumentException(sprintf('%s must be a valid URL', $name), 0, $exception);
+        }
 
         if (
-            $parts === false
-            || !in_array(strtolower($parts['scheme'] ?? ''), $schemes, true)
-            || ($parts['host'] ?? '') === ''
-            || isset($parts['user'])
-            || isset($parts['pass'])
+            !in_array($uri->getScheme(), $schemes, true)
+            || in_array($uri->getHost(), [null, ''], true)
+            || $uri->getUserInfo() !== null
+            || $uri->getPort() > 65535
         ) {
             throw new InvalidArgumentException(
                 sprintf('%s must be an absolute %s URL without user information', $name, $schemes[0])

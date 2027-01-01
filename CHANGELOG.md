@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `DPoPProofRepositoryInterface`, which protects DPoP proofs against replay, and the optional `DPoPNonceRepositoryInterface` for server-provided nonces
 - `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for access token entities that can be bound to a DPoP key, and `DPoPClientEntityInterface` for clients that must use DPoP
 - `invalid_dpop_proof` and `use_dpop_nonce` errors with `OAuthServerException::invalidDPoPProof()` and `OAuthServerException::useDPoPNonce()`
-- Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms
+- Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms. It does not list the implicit grant if DPoP is required for all clients, see `AuthorizationServer::requiresDPoP()`
 - Optional `RefreshTokenPolicyInterface` for the refresh token repository, which decides per token whether a refresh token is issued (Issue #1005)
 - PSR-15 middleware for the resource server, `ResourceServerRequestMiddleware` (Issue #942)
 - Support for EC signing keys. Access tokens are signed and verified with ES256, ES384 or ES512 if the key has the curve P-256, P-384 or P-521, and with RS256 if it is an RSA key as before. This includes RFC 9068 access tokens, introspection, revocation and token exchange (Issue #1291)

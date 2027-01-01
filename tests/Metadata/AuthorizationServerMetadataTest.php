@@ -10,6 +10,8 @@ use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
@@ -26,6 +28,7 @@ use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use LeagueTests\Stubs\GrantType;
+use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -73,6 +76,32 @@ class AuthorizationServerMetadataTest extends TestCase
         );
     }
 
+    /**
+     * @param class-string<GrantTypeInterface> $grant
+     */
+    private function createGrant(string $grant): GrantTypeInterface
+    {
+        $refreshTokenRepository = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
+
+        return match ($grant) {
+            AuthCodeGrant::class => $this->createAuthCodeGrant(),
+            ImplicitGrant::class => new ImplicitGrant(new DateInterval('PT10M')),
+            ClientCredentialsGrant::class => new ClientCredentialsGrant(),
+            PasswordGrant::class => new PasswordGrant(
+                $this->getMockBuilder(UserRepositoryInterface::class)->getMock(),
+                $refreshTokenRepository
+            ),
+            DeviceCodeGrant::class => new DeviceCodeGrant(
+                $this->getMockBuilder(DeviceCodeRepositoryInterface::class)->getMock(),
+                $refreshTokenRepository,
+                new DateInterval('PT10M'),
+                'https://as.example/device'
+            ),
+            RefreshTokenGrant::class => new RefreshTokenGrant($refreshTokenRepository),
+            default => throw new LogicException('Unknown grant'),
+        };
+    }
+
     private static function createMetadata(): AuthorizationServerMetadata
     {
         return (new AuthorizationServerMetadata(self::ISSUER))
@@ -107,21 +136,14 @@ class AuthorizationServerMetadataTest extends TestCase
 
     public function testFromAuthorizationServerWithAllGrants(): void
     {
-        $refreshTokenRepository = $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock();
-
         $metadata = AuthorizationServerMetadata::fromAuthorizationServer(
             $this->createServer(
-                $this->createAuthCodeGrant(),
-                new ImplicitGrant(new DateInterval('PT10M')),
-                new ClientCredentialsGrant(),
-                new PasswordGrant($this->getMockBuilder(UserRepositoryInterface::class)->getMock(), $refreshTokenRepository),
-                new DeviceCodeGrant(
-                    $this->getMockBuilder(DeviceCodeRepositoryInterface::class)->getMock(),
-                    $refreshTokenRepository,
-                    new DateInterval('PT10M'),
-                    'https://as.example/device'
-                ),
-                new RefreshTokenGrant($refreshTokenRepository)
+                $this->createGrant(AuthCodeGrant::class),
+                $this->createGrant(ImplicitGrant::class),
+                $this->createGrant(ClientCredentialsGrant::class),
+                $this->createGrant(PasswordGrant::class),
+                $this->createGrant(DeviceCodeGrant::class),
+                $this->createGrant(RefreshTokenGrant::class)
             ),
             self::ISSUER
         );
@@ -159,6 +181,38 @@ class AuthorizationServerMetadataTest extends TestCase
         ], $metadata->setTokenEndpoint('https://as.example/token')->toArray());
     }
 
+    /**
+     * @param class-string<GrantTypeInterface> $grant
+     * @param list<string>                     $authMethods
+     */
+    #[DataProvider('tokenEndpointAuthMethods')]
+    public function testTokenEndpointAuthMethodsOfSingleGrant(string $grant, array $authMethods): void
+    {
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer(
+            $this->createServer($this->createGrant($grant)),
+            self::ISSUER
+        );
+
+        $document = $metadata
+            ->setAuthorizationEndpoint('https://as.example/authorize')
+            ->setTokenEndpoint('https://as.example/token')
+            ->toArray();
+
+        self::assertSame($authMethods, $document['token_endpoint_auth_methods_supported']);
+    }
+
+    /**
+     * @return iterable<array{class-string<GrantTypeInterface>, list<string>}>
+     */
+    public static function tokenEndpointAuthMethods(): iterable
+    {
+        yield [AuthCodeGrant::class, ['client_secret_basic', 'client_secret_post', 'none']];
+        yield [DeviceCodeGrant::class, ['client_secret_basic', 'client_secret_post', 'none']];
+        yield [PasswordGrant::class, ['client_secret_basic', 'client_secret_post', 'none']];
+        yield [RefreshTokenGrant::class, ['client_secret_basic', 'client_secret_post', 'none']];
+        yield [ClientCredentialsGrant::class, ['client_secret_basic', 'client_secret_post']];
+    }
+
     public function testFromAuthorizationServerWithImplicitGrant(): void
     {
         $metadata = AuthorizationServerMetadata::fromAuthorizationServer(
@@ -175,6 +229,39 @@ class AuthorizationServerMetadataTest extends TestCase
         ], $metadata->setAuthorizationEndpoint('https://as.example/authorize')->toArray());
     }
 
+    public function testImplicitGrantIsNotListedIfDPoPIsRequired(): void
+    {
+        $server = $this->createServer($this->createAuthCodeGrant(), $this->createGrant(ImplicitGrant::class));
+        $proofValidator = new DPoPProofValidator(new InMemoryDPoPProofRepository(), null);
+        $describe = static fn (): array => AuthorizationServerMetadata::fromAuthorizationServer($server, self::ISSUER)
+            ->setAuthorizationEndpoint('https://as.example/authorize')
+            ->setTokenEndpoint('https://as.example/token')
+            ->toArray();
+
+        $server->enableDPoP($proofValidator);
+
+        self::assertFalse($server->requiresDPoP());
+        self::assertSame(['authorization_code', 'implicit'], $describe()['grant_types_supported']);
+        self::assertSame(['code', 'token'], $describe()['response_types_supported']);
+
+        $server->enableDPoP($proofValidator, true);
+
+        self::assertTrue($server->requiresDPoP());
+        self::assertSame(['authorization_code'], $describe()['grant_types_supported']);
+        self::assertSame(['code'], $describe()['response_types_supported']);
+        self::assertSame(['query'], $describe()['response_modes_supported']);
+    }
+
+    public function testImplicitGrantAloneCannotBeUsedIfDPoPIsRequired(): void
+    {
+        $server = $this->createServer($this->createGrant(ImplicitGrant::class));
+        $server->enableDPoP(new DPoPProofValidator(new InMemoryDPoPProofRepository(), null), true);
+
+        $this->expectException(LogicException::class);
+
+        AuthorizationServerMetadata::fromAuthorizationServer($server, self::ISSUER);
+    }
+
     public function testFromAuthorizationServerWithCustomGrant(): void
     {
         $document = AuthorizationServerMetadata::fromAuthorizationServer(
@@ -185,6 +272,30 @@ class AuthorizationServerMetadataTest extends TestCase
         self::assertSame(['grant_type_identifier'], $document['grant_types_supported']);
         self::assertArrayNotHasKey('response_types_supported', $document);
         self::assertArrayNotHasKey('code_challenge_methods_supported', $document);
+    }
+
+    public function testFromAuthorizationServerWithUndescribedAuthorizeGrant(): void
+    {
+        $grant = $this->createMock(AbstractAuthorizeGrant::class);
+        $grant->method('getIdentifier')->willReturn('custom');
+
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer($this->createServer($grant), self::ISSUER)
+            ->setTokenEndpoint('https://as.example/token');
+
+        try {
+            $metadata->toArray();
+            self::fail('A LogicException should be thrown');
+        } catch (LogicException $e) {
+            self::assertSame('response_types_supported is required', $e->getMessage());
+        }
+
+        $document = $metadata
+            ->setResponseTypesSupported(['custom'])
+            ->setAuthorizationEndpoint('https://as.example/authorize')
+            ->toArray();
+
+        self::assertSame(['custom'], $document['response_types_supported']);
+        self::assertSame(['custom'], $document['grant_types_supported']);
     }
 
     public function testFromAuthorizationServerReadsTheLiveCodeChallengeVerifiers(): void
@@ -381,6 +492,10 @@ class AuthorizationServerMetadataTest extends TestCase
             static fn () => $new()->setResponseTypesSupported([])->setTokenEndpoint('https://as.example/token'),
             'response_types_supported cannot be empty',
         ];
+        yield 'response types empty with implicit' => [
+            static fn () => self::createMetadata()->setGrantTypesSupported(['implicit'])->setResponseTypesSupported([]),
+            'response_types_supported cannot be empty',
+        ];
         yield 'no authorization endpoint with authorization_code' => [
             static fn () => $new()->setGrantTypesSupported(['authorization_code'])
                 ->setResponseTypesSupported(['code'])
@@ -456,6 +571,12 @@ class AuthorizationServerMetadataTest extends TestCase
         yield 'line break' => ["https://as.example\r\n"];
         yield 'trailing newline' => ["https://as.example\n"];
         yield 'backslash' => ['https://as.example\\tenant'];
+        yield 'invalid percent-encoding' => ['https://as.example/%zz'];
+        yield 'incomplete percent-encoding' => ['https://as.example/%'];
+        yield 'unclosed IPv6 address' => ['https://[::1'];
+        yield 'invalid IPv6 address' => ['https://[zz]'];
+        yield 'brackets in the host' => ['https://a[b]c'];
+        yield 'port out of range' => ['https://as.example:65536'];
     }
 
     #[DataProvider('wellKnownUrls')]
@@ -478,6 +599,7 @@ class AuthorizationServerMetadataTest extends TestCase
         yield ['https://as.example/tenant1/', 'https://as.example' . $base . '/tenant1'];
         yield ['https://as.example:8443/a/b', 'https://as.example:8443' . $base . '/a/b'];
         yield ['https://[2001:db8::1]:8443/a', 'https://[2001:db8::1]:8443' . $base . '/a'];
+        yield ['HTTPS://AS.example:65535/%C3%A9', 'HTTPS://AS.example:65535' . $base . '/%C3%A9'];
     }
 
     public function testGetWellKnownUrlWithSuffix(): void
@@ -492,6 +614,13 @@ class AuthorizationServerMetadataTest extends TestCase
         AuthorizationServerMetadata::getWellKnownUrl(self::ISSUER, 'a/b');
     }
 
+    public function testGetWellKnownUrlRefusesSuffixWithTrailingNewline(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        AuthorizationServerMetadata::getWellKnownUrl(self::ISSUER, "openid-configuration\n");
+    }
+
     /**
      * @param Closure(AuthorizationServerMetadata): mixed $set
      */
@@ -503,6 +632,37 @@ class AuthorizationServerMetadataTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
 
         $set($metadata);
+    }
+
+    /**
+     * @param Closure(AuthorizationServerMetadata, mixed[]): mixed $set
+     */
+    #[DataProvider('listSetters')]
+    public function testListsMustContainStrings(Closure $set): void
+    {
+        foreach ([1, null, [], "\xff", ''] as $value) {
+            try {
+                $set(self::createMetadata(), [$value]);
+                self::fail('An InvalidArgumentException should be thrown');
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('must only contain non-empty UTF-8 strings', $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{Closure(AuthorizationServerMetadata, string[]): mixed}>
+     */
+    public static function listSetters(): iterable
+    {
+        yield 'scopes supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setScopesSupported($v)];
+        yield 'response types supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setResponseTypesSupported($v)];
+        yield 'grant types supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setGrantTypesSupported($v)];
+        yield 'token endpoint auth signing alg values supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setTokenEndpointAuthSigningAlgValuesSupported($v)];
+        yield 'dpop signing alg values supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setDpopSigningAlgValuesSupported($v)];
+        yield 'acr values supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setAcrValuesSupported($v)];
+        yield 'ui locales supported' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setUiLocalesSupported($v)];
+        yield 'protected resources' => [static fn (AuthorizationServerMetadata $m, array $v) => $m->setProtectedResources($v)];
     }
 
     /**
@@ -522,6 +682,24 @@ class AuthorizationServerMetadataTest extends TestCase
         yield 'http jwks uri' => [
             static fn (AuthorizationServerMetadata $m) => $m->setJwksUri('http://as.example/jwks'),
         ];
+        yield 'http registration endpoint' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setRegistrationEndpoint('http://as.example/register'),
+        ];
+        yield 'http revocation endpoint' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setRevocationEndpoint('http://as.example/revoke'),
+        ];
+        yield 'http introspection endpoint' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setIntrospectionEndpoint('http://as.example/introspect'),
+        ];
+        yield 'http device authorization endpoint' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setDeviceAuthorizationEndpoint('http://as.example/device'),
+        ];
+        yield 'relative service documentation' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setServiceDocumentation('/docs'),
+        ];
+        yield 'relative terms of service' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setOpTosUri('/tos'),
+        ];
         yield 'javascript policy uri' => [
             static fn (AuthorizationServerMetadata $m) => $m->setOpPolicyUri('javascript:alert(1)'),
         ];
@@ -530,6 +708,9 @@ class AuthorizationServerMetadataTest extends TestCase
         ];
         yield 'two scopes in one element' => [
             static fn (AuthorizationServerMetadata $m) => $m->setScopesSupported(['read write']),
+        ];
+        yield 'scope with trailing newline' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setScopesSupported(["read\n"]),
         ];
         yield 'empty response type' => [
             static fn (AuthorizationServerMetadata $m) => $m->setResponseTypesSupported(['']),
@@ -557,6 +738,9 @@ class AuthorizationServerMetadataTest extends TestCase
         yield 'none at the introspection endpoint' => [
             static fn (AuthorizationServerMetadata $m) => $m
                 ->setIntrospectionEndpointAuthSigningAlgValuesSupported(['None']),
+        ];
+        yield 'none for DPoP proofs' => [
+            static fn (AuthorizationServerMetadata $m) => $m->setDpopSigningAlgValuesSupported(['none']),
         ];
         yield 'additional member without name' => [
             static fn (AuthorizationServerMetadata $m) => $m->setAdditionalMember('', 'foo'),
