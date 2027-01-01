@@ -22,9 +22,11 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\UserEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Metadata\AuthorizationEndpointMetadataInterface;
+use League\OAuth2\Server\Repositories\AuthCodeClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
+use League\OAuth2\Server\RequestAuthCodeReusedEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
@@ -37,12 +39,12 @@ use stdClass;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
-use function array_values;
 use function count;
 use function hash_algos;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_string;
 use function json_decode;
 use function json_encode;
 use function preg_match;
@@ -53,8 +55,10 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 {
     private bool $requireCodeChallengeForPublicClients = true;
 
+    private bool $requireCodeChallengeForAllClients = false;
+
     /**
-     * @var CodeChallengeVerifierInterface[]
+     * @var array<string, CodeChallengeVerifierInterface>
      */
     private array $codeChallengeVerifiers = [];
 
@@ -85,6 +89,42 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
     public function disableRequireCodeChallengeForPublicClients(): void
     {
         $this->requireCodeChallengeForPublicClients = false;
+    }
+
+    /**
+     * Require a code challenge for every client, including confidential ones.
+     *
+     * Authorization requests without a code challenge are rejected, and so are authorization codes that were issued
+     * without one. This takes precedence over disableRequireCodeChallengeForPublicClients().
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9700#section-2.1.1
+     */
+    public function requireCodeChallengeForAllClients(): void
+    {
+        $this->requireCodeChallengeForAllClients = true;
+    }
+
+    /**
+     * Stop accepting the `plain` code challenge method, which exposes the code verifier in the authorization request.
+     *
+     * RFC 7636 section 4.3 makes `plain` the default, so clients then have to send `code_challenge_method=S256`.
+     * Authorization codes that were issued with a `plain` code challenge can no longer be redeemed.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9700#section-2.1.1
+     */
+    public function disablePlainCodeChallengeMethod(): void
+    {
+        unset($this->codeChallengeVerifiers['plain']);
+    }
+
+    /**
+     * Get the names of the code challenge methods that are currently accepted.
+     *
+     * @return list<string>
+     */
+    public function getCodeChallengeMethods(): array
+    {
+        return array_keys($this->codeChallengeVerifiers);
     }
 
     /**
@@ -123,6 +163,9 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $authCodePayload->auth_code_id
         );
 
+        // The whole request is known to be valid now, so the code can be used up
+        $this->claimAuthCode($authCodePayload, $client, $request);
+
         // Issue and persist new access token
         $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
@@ -142,6 +185,67 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         return $responseType;
     }
 
+    /**
+     * Use up the authorization code, if the repository can do that atomically.
+     *
+     * @throws OAuthServerException
+     */
+    private function claimAuthCode(
+        stdClass $authCodePayload,
+        ClientEntityInterface $client,
+        ServerRequestInterface $request
+    ): void {
+        if (
+            $this->authCodeRepository instanceof AuthCodeClaimRepositoryInterface
+            && $this->authCodeRepository->claimAuthCode($authCodePayload->auth_code_id) === false
+        ) {
+            $this->reportAuthCodeReuse($authCodePayload, $client, $request);
+
+            throw OAuthServerException::invalidGrant('Authorization code has been revoked');
+        }
+    }
+
+    /**
+     * Emit an event for a used authorization code, but only if the request would have been valid otherwise.
+     *
+     * Someone who only holds a leaked code must not be able to get the tokens of the real client revoked, so this does
+     * not rely on the caller having checked the client, the redirect URI and the code verifier already.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2
+     * @see https://www.rfc-editor.org/rfc/rfc6749#section-10.5
+     */
+    private function reportAuthCodeReuse(
+        stdClass $authCodePayload,
+        ClientEntityInterface $client,
+        ServerRequestInterface $request
+    ): void {
+        try {
+            $codeVerifier = $this->getRequestParameter('code_verifier', $request);
+
+            if (
+                $authCodePayload->client_id !== $client->getIdentifier()
+                || $authCodePayload->redirect_uri !== $this->getRequestParameter('redirect_uri', $request)
+                || isset($authCodePayload->code_challenge) !== ($codeVerifier !== null)
+            ) {
+                return;
+            }
+
+            if ($codeVerifier !== null) {
+                $this->validateCodeChallenge($authCodePayload, $codeVerifier);
+            }
+        } catch (OAuthServerException) {
+            return;
+        }
+
+        $this->getEmitter()->emit(new RequestAuthCodeReusedEvent(
+            RequestEvent::AUTH_CODE_REUSED,
+            $request,
+            $authCodePayload->auth_code_id,
+            $client->getIdentifier(),
+            isset($authCodePayload->user_id) ? (string) $authCodePayload->user_id : null
+        ));
+    }
+
     private function validateCodeChallenge(object $authCodePayload, ?string $codeVerifier): void
     {
         if ($codeVerifier === null) {
@@ -157,25 +261,31 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             );
         }
 
-        if (property_exists($authCodePayload, 'code_challenge_method')) {
-            if (isset($this->codeChallengeVerifiers[$authCodePayload->code_challenge_method])) {
-                $codeChallengeVerifier = $this->codeChallengeVerifiers[$authCodePayload->code_challenge_method];
+        $codeChallengeMethod = $authCodePayload->code_challenge_method ?? null;
 
-                if (
-                    !property_exists($authCodePayload, 'code_challenge') ||
-                    !isset($authCodePayload->code_challenge) ||
-                    $codeChallengeVerifier->verifyCodeChallenge($codeVerifier, $authCodePayload->code_challenge) === false
-                ) {
-                    throw OAuthServerException::invalidGrant('Failed to verify `code_verifier`.');
-                }
-            } else {
-                throw OAuthServerException::serverError(
-                    sprintf(
-                        'Unsupported code challenge method `%s`',
-                        $authCodePayload->code_challenge_method
-                    )
-                );
+        // Without a method the code challenge can't be verified, so never accept the code verifier unchecked
+        if (!is_string($codeChallengeMethod)) {
+            throw OAuthServerException::invalidGrant('Authorization code has no code challenge method');
+        }
+
+        if (!isset($this->codeChallengeVerifiers[$codeChallengeMethod])) {
+            if ($codeChallengeMethod === 'plain') {
+                throw OAuthServerException::invalidGrant('The `plain` code challenge method is not accepted');
             }
+
+            throw OAuthServerException::serverError(
+                sprintf('Unsupported code challenge method `%s`', $codeChallengeMethod)
+            );
+        }
+
+        if (
+            !isset($authCodePayload->code_challenge) ||
+            $this->codeChallengeVerifiers[$codeChallengeMethod]->verifyCodeChallenge(
+                $codeVerifier,
+                $authCodePayload->code_challenge
+            ) === false
+        ) {
+            throw OAuthServerException::invalidGrant('Failed to verify `code_verifier`.');
         }
     }
 
@@ -189,6 +299,11 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
     ): void {
         if (!property_exists($authCodePayload, 'auth_code_id')) {
             throw OAuthServerException::invalidRequest('code', 'Authorization code malformed');
+        }
+
+        // Also covers codes that were issued before the policy was enabled
+        if ($this->requireCodeChallengeForAllClients && !isset($authCodePayload->code_challenge)) {
+            throw OAuthServerException::invalidGrant('Authorization code was issued without a code challenge');
         }
 
         if ($this->now()->getTimestamp() > $authCodePayload->expire_time) {
@@ -227,6 +342,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
         // Repositories may use up the code or revoke its tokens here, so the request must be valid first
         if ($this->authCodeRepository->isAuthCodeRevoked($authCodePayload->auth_code_id) === true) {
+            $this->reportAuthCodeReuse($authCodePayload, $client, $request);
+
             throw OAuthServerException::invalidGrant('Authorization code has been revoked');
         }
     }
@@ -260,10 +377,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
      */
     public function getSupportedCodeChallengeMethods(): array
     {
-        return array_values(array_map(
-            static fn (CodeChallengeVerifierInterface $verifier): string => $verifier->getMethod(),
-            $this->codeChallengeVerifiers
-        ));
+        return $this->getCodeChallengeMethods();
     }
 
     /**
@@ -356,6 +470,11 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
             $authorizationRequest->setCodeChallenge($codeChallenge);
             $authorizationRequest->setCodeChallengeMethod($codeChallengeMethod);
+        } elseif ($this->requireCodeChallengeForAllClients) {
+            throw OAuthServerException::invalidRequest(
+                'code_challenge',
+                'Code challenge must be provided'
+            )->withRedirectUri($finalRedirectUri);
         } elseif ($this->requireCodeChallengeForPublicClients && !$client->isConfidential()) {
             throw OAuthServerException::invalidRequest(
                 'code_challenge',

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - OAuth 2.0 Protected Resource Metadata (RFC 9728) with `ProtectedResourceMetadata`
 - Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()`
 - `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()`
+- `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too
+- `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods
+- Optional `AuthCodeClaimRepositoryInterface` and `RefreshTokenClaimRepositoryInterface`, which let a repository use up an authorization code or a refresh token atomically so that concurrent requests can't redeem it twice
+- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented in an otherwise valid request
 
 ### Changed
 
@@ -34,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Spaces at the start and end of `password` and `state` are preserved (upstream PR #1535)
 - PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
+- An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
 
 ## [9.5.0] - 2026-11-20
 

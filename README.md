@@ -27,6 +27,7 @@ The following RFCs are implemented:
 - [RFC8414 "OAuth 2.0 Authorization Server Metadata"](https://tools.ietf.org/html/rfc8414)
 - [RFC8628 "OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628)
 - [RFC9068 "JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens"](https://tools.ietf.org/html/rfc9068) (opt-in)
+- [RFC9700 "Best Current Practice for OAuth 2.0 Security"](https://www.rfc-editor.org/rfc/rfc9700) (authorization server measures, some of them opt-in)
 - [RFC9728 "OAuth 2.0 Protected Resource Metadata"](https://tools.ietf.org/html/rfc9728)
 
 This library was created by Alex Bilbie. Find him on Twitter at [@alexbilbie](https://twitter.com/alexbilbie).
