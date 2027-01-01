@@ -41,7 +41,7 @@ If the client is a web application that has a server side component then you sho
 
 If the client is a web application that has runs entirely on the front end (e.g. a single page web application) or a native application such as a mobile app you should implement the [authorization code grant](/authorization-server/auth-code-grant/) with the PKCE extension.
 
-Third party native applications should use the [authorization code grant](/authorization-server/auth-code-grant/) (via the native browser, not an embedded browser - e.g. for iOS push the user to Safari or use [SFSafariViewController](https://developer.apple.com/library/ios/documentation/SafariServices/Reference/SFSafariViewController_Ref/), <u>don't</u> use an embedded [WKWebView](https://developer.apple.com/library/ios/documentation/WebKit/Reference/WKWebView_Ref/)).
+Third party native applications should use the [authorization code grant](/authorization-server/auth-code-grant/) (via the native browser, not an embedded browser - e.g. for iOS push the user to Safari or use [SFSafariViewController](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller), <u>don't</u> use an embedded [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview)).
 
 If the client runs on a device without a browser or a good way to type, such as a television or a command line tool, you should implement the [device code grant](/authorization-server/device-code-grant/).
 

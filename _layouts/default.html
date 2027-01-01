@@ -45,12 +45,18 @@
         main article {
             max-width: none;
         }
-        main article table code {
+        main article :not(pre) > code {
             white-space: normal;
             overflow-wrap: anywhere;
         }
         main article table td:first-child code {
             white-space: nowrap;
+        }
+        @media screen and (max-width: 549px) {
+            main article table {
+                display: block;
+                overflow-x: auto;
+            }
         }
 	</style>
 </head>

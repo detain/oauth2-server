@@ -12,6 +12,7 @@ Getting Started:
   V5 Security Improvements: "/v5-security-improvements/"
   V4 Docs: "/V4-docs/"
 Authorization Server:
+  Overview: "/authorization-server/"
   "Which Grant?": "/authorization-server/which-grant/"
   "Client Credentials Grant": "/authorization-server/client-credentials-grant/"
   "Password Grant": "/authorization-server/resource-owner-password-credentials-grant/"

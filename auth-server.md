@@ -1,35 +1,49 @@
 ---
 layout: default
 title: The Authorization Server
-permalink: /authorization-server/index
+permalink: /authorization-server/
 ---
 
 # The Authorization Server
 
-The Authorization server authorizes and accepts authorization requests from a client. It is responsible for issuing access and refresh tokens.
+The class `\League\OAuth2\Server\AuthorizationServer` handles the requests of clients, and issues access and refresh tokens. This page is an overview of its methods. The setup is described on the page of each [grant](/authorization-server/which-grant/).
 
-## enableGrantType() :null|DateInterval
+## Settings
 
-By default, an instantiated AuthorizationServer will not accept any grant types. To add a grant type, call the `enableGrantType` method, passing it a `GrantTypeInterface` for the grant tht should be enabled and an optional DateInterval, specifying the default time to live for any access tokens issued by the grant type.
+Call these methods when you create the server. The first two have to be called **before** you enable the grants, because each grant takes over the values at that moment.
 
-## validateAuthorizationRequest() : AuthorizationRequest
+| Method | What it does |
+| --- | --- |
+| `setDefaultScope()` | Sets the [default scope](#default-scope) |
+| `revokeRefreshTokens()` | `false` leaves [used refresh tokens](/authorization-server/refresh-token-grant/#reuse-of-refresh-tokens) valid. This is not recommended |
+| `enableGrantType()` | Enables a grant. The second argument is the lifetime of its access tokens, one hour by default. A grant that is not enabled is refused |
+| `getEmitter()` | Returns the emitter for the [events](/authorization-server/events/) |
 
-This function is used to validate an incoming authorization request, checking that a user has authorized a client to access their protected resources. If the check passes, the server will issue an instance of `AuthorizationRequest`, which can be used with the `completeAuthorizationRequest()` method. 
+The unreleased version of this fork has more:
 
-This Authorization Code and Implicit Grant make use of this method.
+| Method | What it does |
+| --- | --- |
+| `enableDPoP()` | Accepts or requires [DPoP](/authorization-server/dpop/) |
+| `enablePushedAuthorizationRequests()`, `requirePushedAuthorizationRequests()` | Accepts or requires [pushed authorization requests](/authorization-server/pushed-authorization-requests/) |
+| `setClientAssertionValidator()` | Lets clients [authenticate with a signed JWT](/authorization-server/client-authentication/#private_key_jwt) |
 
-## completeAuthorizationRequest() : ResponseInterface
+### Default scope
 
-To complete...
+~~~ php
+$server->setDefaultScope('files:read files:list');
+~~~
 
-## respondToAccessTokenRequest() : ResponseInterface
+A request without a `scope` parameter is handled as if the client had asked for these scopes. Without a default scope, such a request has no scopes. It is not refused, and the token has none either, unless `finalizeScopes()` of your [scope repository](/scope-repository-interface/) adds some. The refresh token grant uses the scopes of the refresh token instead.
 
-This method is used to respond to a request for an access token. It will validate the client and authorization code received as part of the request, and if successful, issue an access token to the client.
+## Requests
 
-## getResponseType() : ResponseTypeInterface
+Each endpoint is a route of your application that calls one or two of these methods. They throw an `OAuthServerException` if the request is not valid, and its method `generateHttpResponse()` returns the response for the client.
 
-Used to get the response type that grants will return. The response type must be an implementation of the `ResponseTypeInterface`. If it is not, a default `BearerTokenResponse` is issued.
+| Method | Endpoint |
+| --- | --- |
+| `respondToAccessTokenRequest()` | The token endpoint, for all grants |
+| `validateAuthorizationRequest()`, `completeAuthorizationRequest()` | The [authorization endpoint](/authorization-server/auth-code-grant/#the-authorization-endpoint), for the authorization code and implicit grants |
+| `respondToDeviceAuthorizationRequest()`, `completeDeviceAuthorizationRequest()` | The endpoint and the verification page of the [device code grant](/authorization-server/device-code-grant/) |
+| `respondToPushedAuthorizationRequest()` | The endpoint for [pushed authorization requests](/authorization-server/pushed-authorization-requests/) |
 
-## setDefaultScope() : null
-
-When the Authorization Server is first instantiated, it has no default scope set. If the server receieves an authorization request that does not specify any scope, it will reject the request by issuing an invalid scope response. If a default scope is set using this method, authorization requests without a scope will be assigned the default scope set for the server.
+[Revocation and introspection](/authorization-server/token-revocation-and-introspection/) have a server class of their own.
