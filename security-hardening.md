@@ -174,7 +174,52 @@ With a string, the real key is derived from it for every single decryption, whic
 
 See [Installation](/installation/#key-object) for how to generate a key. **Codes and refresh tokens that were encrypted with the string can't be read with the new key**, so after the switch users have to log in to their clients again.
 
-Limit the number of requests to the token, revocation and introspection endpoints as well. The library does not do that.
+Use [rate limiting](#rate-limiting) as well.
+
+## Rate limiting
+
+The library does not limit the number of requests. Do that in your application or web server, for every endpoint that the library handles:
+
+* **Token endpoint.** It is where secrets, codes and refresh tokens can be guessed. With [DPoP](/authorization-server/dpop/), it also stores an entry for every valid proof, before the client is authenticated. Anyone can create valid proofs.
+* **[Pushed authorization requests](/authorization-server/pushed-authorization-requests/).** Anyone who knows the identifier of a public client can store up to 32 KiB per request. Delete expired rows often.
+* **Device authorization endpoint.** It stores a code for every request of a public client. Also limit how often a user code can be tried on your verification page, because user codes are short.
+* **[Revocation and introspection](/authorization-server/token-revocation-and-introspection/).**
+
+To slow down somebody who guesses secrets, count the [`client.authentication.failed`](/authorization-server/events/) events per client and per address. Don't lock a client out completely after a number of failures, or anyone who knows its identifier can do that.
+
+## Redirects before the login
+
+If the redirect URI is valid and something else in the authorization request is wrong, such as an unknown scope or a missing code challenge, `validateAuthorizationRequest()` throws an exception that sends the user to the redirect URI of the client.
+
+If anyone can register a client, that makes your server an open redirector: a link to your domain, such as `/authorize?client_id=...&scope=nope`, takes the user to a site that the attacker chose, without a click. [RFC 9700, section 4.11.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.11.2) therefore requires that the user is authenticated first. The library does not know your users, so do it in one of these ways:
+
+* Let the user log in **before** you call `validateAuthorizationRequest()`.
+* Or don't send the user away if nobody is logged in, and show an error page instead:
+
+~~~ php
+try {
+    $authRequest = $server->validateAuthorizationRequest($request);
+} catch (\League\OAuth2\Server\Exception\OAuthServerException $exception) {
+    if ($exception->hasRedirect() && !$session->isLoggedIn()) {
+        // Your own code: a page that says what is wrong, without a link to the client
+        return $errorPage->render($exception->getMessage(), $response);
+    }
+
+    return $exception->generateHttpResponse($response);
+}
+~~~
+
+Clients that you registered yourself and trust don't need this.
+
+## Stolen tokens and secrets
+
+These features each have their own page:
+
+* [DPoP](/authorization-server/dpop/) binds tokens to a key of the client, so that a stolen token is useless. Use it if public clients get refresh tokens.
+* [`private_key_jwt`](/authorization-server/client-authentication/#private_key_jwt) replaces client secrets with signatures, so that there is no secret that can leak from your database or a log.
+* [Pushed authorization requests](/authorization-server/pushed-authorization-requests/) keep the parameters of the authorization request out of the browser.
+* [Step-up authentication](/authorization-server/step-up-authentication/) asks for a recent or stronger login before sensitive operations.
+* A [refresh token policy](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token) only gives refresh tokens to those who need them.
 
 ## Client and user identifiers
 
@@ -190,7 +235,7 @@ The grants calculate and check expiry times with the system time. To use another
 $grant->setClock($clock); // instance of \Psr\Clock\ClockInterface
 ~~~
 
-Only the grants use this clock. The `iat` and `nbf` claims of access tokens, `expires_in` in token responses, the resource server and the token server still use the system time.
+Only the grants use this clock. The validators for [DPoP proofs](/authorization-server/dpop/#the-other-options) and [client assertions](/authorization-server/client-authentication/#3-set-the-validator) have an argument for one of their own. The expiry of pushed authorization requests, the `iat` and `nbf` claims of access tokens, `expires_in` in token responses, the resource server and the token server still use the system time.
 
 ## What remains up to you
 
