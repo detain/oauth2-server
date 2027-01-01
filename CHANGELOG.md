@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods
 - Optional `AuthCodeClaimRepositoryInterface` and `RefreshTokenClaimRepositoryInterface`, which let a repository use up an authorization code or a refresh token atomically so that concurrent requests can't redeem it twice
 - `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented in an otherwise valid request
+- Support for RFC 8707 resource indicators in all grants. Requests with a `resource` parameter now require an access token entity that implements `ResourceRestrictedTokenInterface`; the parameter used to be ignored
+- `RequestAccessTokenResourcesEvent` to restrict, default or deny the requested resources
+- `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server
 
 ### Changed
 

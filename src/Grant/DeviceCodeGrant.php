@@ -79,6 +79,12 @@ class DeviceCodeGrant extends AbstractGrant
 
         $scopes = $this->validateScopes($this->getRequestParameter('scope', $request, $this->defaultScope));
 
+        // RFC 8707 defines `resource` for the authorization request and the token request, not for the device
+        // authorization request of RFC 8628. Ignoring it here could end in an unrestricted access token.
+        if ($this->getRequestedResources($request) !== []) {
+            throw OAuthServerException::invalidTarget('Send the `resource` parameter with the device access token request');
+        }
+
         $deviceCodeEntity = $this->issueDeviceCode(
             $this->deviceCodeTTL,
             $client,
@@ -133,6 +139,7 @@ class DeviceCodeGrant extends AbstractGrant
         // Validate request
         $client = $this->validateClient($request);
         $deviceCodeEntity = $this->validateDeviceCode($request, $client);
+        $requestedResources = $this->getRequestedResources($request);
 
         // If device code has no user associated, respond with pending or slow down
         if (is_null($deviceCodeEntity->getUserIdentifier())) {
@@ -155,8 +162,11 @@ class DeviceCodeGrant extends AbstractGrant
         // Finalize the requested scopes
         $finalizedScopes = $this->scopeRepository->finalizeScopes($deviceCodeEntity->getScopes(), $this->getIdentifier(), $client, $deviceCodeEntity->getUserIdentifier());
 
+        $resources = $this->resolveResources($request, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $requestedResources);
+        $this->setGrantedResources($responseType, $resources);
+
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes);
+        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $resources);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 

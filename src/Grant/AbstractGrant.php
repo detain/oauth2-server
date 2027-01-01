@@ -25,6 +25,7 @@ use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -36,25 +37,40 @@ use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
+use League\OAuth2\Server\RequestAccessTokenResourcesEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\DeviceCodeResponse;
+use League\OAuth2\Server\ResponseTypes\GrantedResourcesAwareInterface;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
+use League\Uri\Exceptions\SyntaxError;
+use League\Uri\Uri;
 use LogicException;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 use TypeError;
 
+use function array_diff;
 use function array_filter;
+use function array_is_list;
 use function array_key_exists;
 use function array_map;
+use function array_values;
 use function base64_decode;
 use function bin2hex;
+use function count;
 use function explode;
+use function in_array;
+use function is_array;
 use function is_string;
+use function preg_match;
 use function random_bytes;
+use function str_contains;
+use function stripos;
 use function substr;
 use function trim;
+use function urldecode;
 
 /**
  * Abstract grant class.
@@ -311,6 +327,258 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
+     * The RFC 8707 resources requested with a token request (section 2.2).
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function getRequestedResources(ServerRequestInterface $request): array
+    {
+        return $this->parseResourceIndicators($this->getRawRequestParameter('resource', $request));
+    }
+
+    /**
+     * Narrow the resources of an existing grant (authorization code or refresh
+     * token) to the ones requested with the token request, RFC 8707 section 2.2.
+     *
+     * Omitting `resource` means the full granted set. A resource outside that
+     * set is rejected, and so is any resource when the grant has none: the
+     * resource owner never approved it. Values are compared as exact strings
+     * (RFC 3986 section 6.2.1), without any normalization.
+     *
+     * @param list<non-empty-string> $granted
+     * @param list<non-empty-string> $requested
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function narrowResources(array $granted, array $requested): array
+    {
+        if (array_diff($requested, $granted) !== []) {
+            throw OAuthServerException::invalidTarget('Requested resource exceeds the originally granted resources');
+        }
+
+        return $requested === [] ? $granted : $requested;
+    }
+
+    /**
+     * Let the application apply its policy to the resources, through
+     * {@see RequestAccessTokenResourcesEvent}.
+     *
+     * Must be called before anything is issued or revoked, so that a denied
+     * request has no side effects.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    protected function resolveResources(
+        ServerRequestInterface $request,
+        ClientEntityInterface $client,
+        ?string $userIdentifier,
+        array $scopes,
+        array $resources,
+        string $eventName = RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING,
+        ?string $redirectUri = null
+    ): array {
+        $event = new RequestAccessTokenResourcesEvent($eventName, $request, $client, $userIdentifier, $scopes, $resources);
+        $this->getEmitter()->emit($event);
+
+        if ($event->isRequestDenied()) {
+            throw OAuthServerException::invalidTarget($event->getDenyReason(), $redirectUri);
+        }
+
+        $resolved = $this->normalizeResources($event->getResources())
+            ?? throw new LogicException('The resources set by an event listener must be non-empty strings');
+
+        // An empty list means "unrestricted". A listener that filtered out every resource did not mean that.
+        if ($resolved === [] && $resources !== [] && !$event->isRestrictionRemoved()) {
+            throw OAuthServerException::invalidTarget('None of the requested resources is allowed', $redirectUri);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * Check a list of resources that did not come straight from the request,
+     * e.g. from the payload of an authorization code or refresh token.
+     *
+     * @return list<non-empty-string>|null Null if malformed. Callers must fail then: dropping the
+     *                                     malformed entries would widen the grant.
+     */
+    protected function normalizeResources(mixed $resources): ?array
+    {
+        if (!is_array($resources) || !array_is_list($resources)) {
+            return null;
+        }
+
+        $normalized = [];
+
+        foreach ($resources as $resource) {
+            if (!is_string($resource) || $resource === '') {
+                return null;
+            }
+
+            $normalized[] = $resource;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Hand the full set of granted resources to the response type, which
+     * stores it in the refresh token. This is not the set of the access token:
+     * narrowing that one leaves the underlying grant as it was.
+     *
+     * @param list<non-empty-string> $resources
+     *
+     * @throws LogicException When the response type cannot store the resources, because the refresh
+     *                        token would then silently lose the restriction.
+     */
+    protected function setGrantedResources(ResponseTypeInterface $responseType, array $resources): void
+    {
+        if ($responseType instanceof GrantedResourcesAwareInterface) {
+            $responseType->setGrantedResources($resources);
+
+            return;
+        }
+
+        if ($resources !== []) {
+            throw new LogicException(
+                'The response type must implement '
+                . GrantedResourcesAwareInterface::class
+                . ' to support RFC 8707 resource indicators.'
+            );
+        }
+    }
+
+    /**
+     * Issue an access token that is bound to the given RFC 8707 resources.
+     * Without resources this is {@see issueAccessToken()}.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     * @throws LogicException When the access token entity cannot carry the resources. This is checked
+     *                        before the token is persisted.
+     */
+    protected function issueResourceRestrictedAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes,
+        array $resources
+    ): AccessTokenEntityInterface {
+        if ($resources === []) {
+            return $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        }
+
+        $accessToken = $this->buildAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+
+        if (!$accessToken instanceof ResourceRestrictedTokenInterface) {
+            throw new LogicException(
+                'The access token entity must implement '
+                . ResourceRestrictedTokenInterface::class
+                . ' to support RFC 8707 resource indicators.'
+            );
+        }
+
+        $accessToken->setResources($resources);
+
+        return $this->persistAccessToken($accessToken);
+    }
+
+    /**
+     * Parse and validate the values of the repeatable RFC 8707 `resource`
+     * parameter.
+     *
+     * @param string|array<array-key, mixed>|null $raw Value as returned by {@see getRawRequestParameter()}
+     *                                                 or {@see getRawQueryStringParameter()}.
+     *
+     * @throws OAuthServerException When any entry is not a valid resource indicator.
+     *
+     * @return list<non-empty-string> The unique resource indicators (empty if none provided).
+     */
+    protected function parseResourceIndicators(string|array|null $raw, ?string $redirectUri = null): array
+    {
+        if ($raw === null || $raw === '') {
+            return [];
+        }
+
+        $resources = [];
+
+        foreach ((array) $raw as $value) {
+            $resource = $this->validateResourceIndicator($value, $redirectUri);
+
+            if (!in_array($resource, $resources, true)) {
+                $resources[] = $resource;
+            }
+        }
+
+        return $resources;
+    }
+
+    /**
+     * Validate a single `resource` value: an absolute URI without a fragment
+     * component (RFC 8707 section 2). The value is never normalized, because
+     * resources are compared as exact strings later on.
+     *
+     * @throws OAuthServerException
+     *
+     * @return non-empty-string
+     */
+    private function validateResourceIndicator(mixed $value, ?string $redirectUri): string
+    {
+        if (!is_string($value)) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be a string', $redirectUri);
+        }
+
+        if ($value === '') {
+            throw OAuthServerException::invalidTarget('Resource indicator must not be empty', $redirectUri);
+        }
+
+        // "https://example.com/#" has a fragment component too, an empty one (RFC 3986 section 3.5)
+        if (str_contains($value, '#')) {
+            throw OAuthServerException::invalidTarget(
+                'Resource indicator must not contain a fragment component',
+                $redirectUri
+            );
+        }
+
+        if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $value) !== 1) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be an absolute URI', $redirectUri);
+        }
+
+        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them
+        if (preg_match('/^(?:[a-z0-9\-._~:\/?\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})+$/iD', $value) !== 1) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
+        }
+
+        try {
+            $uri = Uri::new($value);
+        } catch (SyntaxError) {
+            throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
+        }
+
+        // Not an RFC 8707 rule: credentials in the URI would end up in tokens and logs
+        if ($uri->getUserInfo() !== null) {
+            throw OAuthServerException::invalidTarget(
+                'Resource indicator must not contain a userinfo component',
+                $redirectUri
+            );
+        }
+
+        return $value;
+    }
+
+    /**
      * Parse request parameter.
      *
      * @param array<array-key, mixed> $request
@@ -355,6 +623,113 @@ abstract class AbstractGrant implements GrantTypeInterface
     protected function getRequestParameter(string $parameter, ServerRequestInterface $request, ?string $default = null): ?string
     {
         return self::parseParam($parameter, (array) $request->getParsedBody(), $default);
+    }
+
+    /**
+     * Retrieve a request parameter that may be repeated, such as the RFC 8707
+     * `resource` parameter, without coercing it to a string.
+     *
+     * PHP keeps only the last value of `name=a&name=b`. If the raw body is
+     * still readable all values are returned, otherwise only the last one.
+     *
+     * @throws OAuthServerException When the value is neither null, string, nor array.
+     *
+     * @return string|array<array-key, mixed>|null
+     */
+    protected function getRawRequestParameter(string $parameter, ServerRequestInterface $request): string|array|null
+    {
+        $value = $this->extractRawParameterValue((array) $request->getParsedBody(), $parameter);
+
+        return is_string($value)
+            ? $this->restoreRepeatedValues($parameter, $value, $this->getUrlEncodedBody($request))
+            : $value;
+    }
+
+    /**
+     * Retrieve a query string parameter that may be repeated. See
+     * {@see getRawRequestParameter()}; the raw query is taken from the URI.
+     *
+     * @throws OAuthServerException When the value is neither null, string, nor array.
+     *
+     * @return string|array<array-key, mixed>|null
+     */
+    protected function getRawQueryStringParameter(string $parameter, ServerRequestInterface $request): string|array|null
+    {
+        $value = $this->extractRawParameterValue($request->getQueryParams(), $parameter);
+
+        return is_string($value)
+            ? $this->restoreRepeatedValues($parameter, $value, $request->getUri()->getQuery())
+            : $value;
+    }
+
+    /**
+     * @param array<array-key, mixed> $source
+     *
+     * @throws OAuthServerException When the value is neither null, string, nor array.
+     *
+     * @return string|array<array-key, mixed>|null
+     */
+    private function extractRawParameterValue(array $source, string $parameter): string|array|null
+    {
+        $value = $source[$parameter] ?? null;
+
+        if ($value === null || is_string($value) || is_array($value)) {
+            return $value;
+        }
+
+        throw OAuthServerException::invalidRequest($parameter);
+    }
+
+    /**
+     * Find the values of `name=a&name=b` that PHP dropped.
+     *
+     * The raw string is only trusted when its last value is the parsed one.
+     * Otherwise the parsed parameters were replaced, e.g. by a middleware, and
+     * take precedence.
+     *
+     * @return string|list<string>
+     */
+    private function restoreRepeatedValues(string $parameter, string $parsedValue, string $encoded): string|array
+    {
+        $values = [];
+
+        foreach (explode('&', $encoded) as $pair) {
+            [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+
+            if (urldecode($name) === $parameter) {
+                $values[] = urldecode($value);
+            }
+        }
+
+        if (count($values) < 2 || $values[count($values) - 1] !== $parsedValue) {
+            return $parsedValue;
+        }
+
+        // Parameters without a value are treated as omitted (RFC 6749 section 3.2)
+        return array_values(array_filter($values, static fn (string $value): bool => $value !== ''));
+    }
+
+    private function getUrlEncodedBody(ServerRequestInterface $request): string
+    {
+        $body = $request->getBody();
+
+        if (
+            stripos($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded') !== 0
+            || !$body->isReadable()
+            || !$body->isSeekable()
+        ) {
+            return '';
+        }
+
+        try {
+            $position = $body->tell();
+            $contents = (string) $body;
+            $body->seek($position);
+        } catch (RuntimeException) {
+            return '';
+        }
+
+        return $contents;
     }
 
     /**
@@ -446,11 +821,39 @@ abstract class AbstractGrant implements GrantTypeInterface
         string|null $userIdentifier,
         array $scopes = []
     ): AccessTokenEntityInterface {
-        $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
+        return $this->persistAccessToken(
+            $this->buildAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes)
+        );
+    }
 
+    /**
+     * Build an access token entity without persisting it.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     */
+    private function buildAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes = []
+    ): AccessTokenEntityInterface {
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
+
+        return $accessToken;
+    }
+
+    /**
+     * Persist a fully configured access token entity, retrying on unique
+     * identifier collisions.
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     */
+    private function persistAccessToken(AccessTokenEntityInterface $accessToken): AccessTokenEntityInterface
+    {
+        $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());

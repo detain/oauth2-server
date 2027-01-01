@@ -47,8 +47,10 @@ class ClientCredentialsGrant extends AbstractGrant
         // Finalize the requested scopes
         $finalizedScopes = $this->scopeRepository->finalizeScopes($scopes, $this->getIdentifier(), $client);
 
+        $resources = $this->resolveResources($request, $client, null, $finalizedScopes, $this->getRequestedResources($request));
+
         // Issue and persist access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, null, $finalizedScopes);
+        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, null, $finalizedScopes, $resources);
 
         // Send event to emitter
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));

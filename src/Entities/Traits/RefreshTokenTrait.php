@@ -14,6 +14,10 @@ namespace League\OAuth2\Server\Entities\Traits;
 
 use DateTimeImmutable;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
+
+use function array_map;
+use function array_values;
 
 trait RefreshTokenTrait
 {
@@ -22,9 +26,9 @@ trait RefreshTokenTrait
     protected DateTimeImmutable $expiryDateTime;
 
     /**
-     * @var string[]
+     * @var string[]|null
      */
-    protected array $scopeIdentifiers;
+    protected ?array $scopeIdentifiers = null;
 
     /**
      * {@inheritdoc}
@@ -71,6 +75,10 @@ trait RefreshTokenTrait
      */
     public function getScopeIdentifiers(): array
     {
-        return $this->scopeIdentifiers;
+        // A custom grant may not set them. The scopes of the access token were used before they existed.
+        return $this->scopeIdentifiers ?? array_map(
+            static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+            array_values($this->accessToken->getScopes())
+        );
     }
 }

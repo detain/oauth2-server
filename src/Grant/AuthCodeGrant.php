@@ -163,11 +163,22 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $authCodePayload->auth_code_id
         );
 
+        // RFC 8707: the token request may narrow the authorized resources for this access token
+        $authorizedResources = $this->extractAuthCodeResources($authCodePayload);
+        $resources = $this->resolveResources(
+            $request,
+            $client,
+            $authCodePayload->user_id,
+            $scopes,
+            $this->narrowResources($authorizedResources, $this->getRequestedResources($request))
+        );
+        $this->setGrantedResources($responseType, $authorizedResources === [] ? $resources : $authorizedResources);
+
         // The whole request is known to be valid now, so the code can be used up
         $this->claimAuthCode($authCodePayload, $client, $request);
 
         // Issue and persist new access token
-        $accessToken = $this->issueAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes);
+        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes, $resources);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
@@ -244,6 +255,24 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $client->getIdentifier(),
             isset($authCodePayload->user_id) ? (string) $authCodePayload->user_id : null
         ));
+    }
+
+    /**
+     * The RFC 8707 resources stored in the auth code. Codes issued before
+     * resource indicators were supported do not have the field.
+     *
+     * @throws OAuthServerException
+     *
+     * @return list<non-empty-string>
+     */
+    private function extractAuthCodeResources(stdClass $authCodePayload): array
+    {
+        if (!property_exists($authCodePayload, 'resources')) {
+            return [];
+        }
+
+        return $this->normalizeResources($authCodePayload->resources)
+            ?? throw OAuthServerException::invalidGrant('Authorization code malformed');
     }
 
     private function validateCodeChallenge(object $authCodePayload, ?string $codeVerifier): void
@@ -416,18 +445,29 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
         $stateParameter = $this->getQueryStringParameter('state', $request);
 
+        $finalRedirectUri = $this->makeRedirectUri(
+            $redirectUri ?? $this->getClientRedirectUri($client),
+            $this->withIssuer($stateParameter !== null ? ['state' => $stateParameter] : [])
+        );
+
         $scopes = $this->validateScopes(
             $this->getQueryStringParameter('scope', $request, $this->defaultScope),
-            $finalRedirectUri = $this->makeRedirectUri(
-                $redirectUri ?? $this->getClientRedirectUri($client),
-                $this->withIssuer($stateParameter !== null ? ['state' => $stateParameter] : [])
-            )
+            $finalRedirectUri
         );
 
         $authorizationRequest = $this->createAuthorizationRequest();
         $authorizationRequest->setGrantTypeId($this->getIdentifier());
         $authorizationRequest->setClient($client);
         $authorizationRequest->setRedirectUri($redirectUri);
+
+        $this->applyResourcesToAuthorizationRequest(
+            $authorizationRequest,
+            $request,
+            $client,
+            $scopes,
+            RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING,
+            $finalRedirectUri
+        );
 
         if ($stateParameter !== null) {
             $authorizationRequest->setState($stateParameter);
@@ -499,6 +539,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
         // The user approved the client, redirect them back with an auth code
         if ($authorizationRequest->isAuthorizationApproved() === true) {
+            $resources = $this->getAuthorizedResources($authorizationRequest);
+
             $authCode = $this->issueAuthCode(
                 $this->authCodeTTL,
                 $authorizationRequest->getClient(),
@@ -516,6 +558,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
                 'expire_time'           => $this->now()->add($this->authCodeTTL)->getTimestamp(),
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
+                'resources'             => $resources,
             ];
 
             $jsonPayload = json_encode($payload);
