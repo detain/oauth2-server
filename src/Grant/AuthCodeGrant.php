@@ -15,6 +15,7 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use Exception;
 use InvalidArgumentException;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CodeChallengeVerifiers\CodeChallengeVerifierInterface;
 use League\OAuth2\Server\CodeChallengeVerifiers\PlainVerifier;
 use League\OAuth2\Server\CodeChallengeVerifiers\S256Verifier;
@@ -174,11 +175,20 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         );
         $this->setGrantedResources($responseType, $authorizedResources === [] ? $resources : $authorizedResources);
 
+        $authenticationContext = AuthenticationContext::fromClaims((array) $authCodePayload);
+
+        if ($authenticationContext !== null) {
+            $this->assertAuthenticationContextSupport($client, $scopes, $authCodePayload->user_id);
+        }
+
         // The whole request is known to be valid now, so the code can be used up
         $this->claimAuthCode($authCodePayload, $client, $request);
 
         // Issue and persist new access token
-        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes, $resources);
+        $accessToken = $this->issueWithAuthenticationContext(
+            $authenticationContext,
+            fn () => $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes, $resources)
+        );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
@@ -474,6 +484,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         }
 
         $authorizationRequest->setScopes($scopes);
+        $this->applyAuthenticationRequirements($authorizationRequest, $request, $finalRedirectUri);
 
         $codeChallenge = $this->getQueryStringParameter('code_challenge', $request);
 
@@ -530,6 +541,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
      */
     public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
     {
+        $authenticationContext = $this->getVerifiedAuthenticationContext($authorizationRequest);
+
         if ($authorizationRequest->getUser() instanceof UserEntityInterface === false) {
             throw new LogicException('An instance of UserEntityInterface should be set on the AuthorizationRequest');
         }
@@ -559,6 +572,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
                 'resources'             => $resources,
+                ...$authenticationContext?->toClaims() ?? [],
             ];
 
             $jsonPayload = json_encode($payload);

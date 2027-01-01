@@ -14,6 +14,7 @@ namespace League\OAuth2\Server\Exception;
 
 use Exception;
 use InvalidArgumentException;
+use League\OAuth2\Server\AuthenticationRequirements;
 use League\OAuth2\Server\BearerChallenge;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -33,6 +34,7 @@ class OAuthServerException extends Exception
     private ServerRequestInterface $serverRequest;
 
     private ?BearerChallenge $bearerChallenge = null;
+    private ?AuthenticationRequirements $authenticationRequirements = null;
 
     /**
      * Throw a new exception.
@@ -283,6 +285,26 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Unmet authentication requirements error of an authorization server
+     * (RFC 9470, section 5): the user was not authenticated in the way or as
+     * recently as the client asked for.
+     *
+     * Completing an authorization request with an authentication context that is
+     * not good enough throws this with the right redirect URI.
+     */
+    public static function unmetAuthenticationRequirements(?string $hint = null, ?string $redirectUri = null): static
+    {
+        return new static(
+            'The authorization server is unable to meet the requirements of the client for the authentication of the user.',
+            30,
+            'unmet_authentication_requirements',
+            400,
+            $hint,
+            $redirectUri
+        );
+    }
+
+    /**
      * Unsupported response type error.
      */
     public static function unsupportedResponseType(): static
@@ -389,6 +411,44 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Insufficient user authentication error of a resource server (RFC 9470,
+     * section 3).
+     *
+     * @param string|null          $errorDescription Printable ASCII without `"` and `\`
+     * @param BearerChallenge|null $challenge        Supplies the other parameters of the challenge
+     *
+     * @throws InvalidArgumentException If the description is malformed
+     */
+    public static function insufficientUserAuthentication(AuthenticationRequirements $requirements, ?string $errorDescription = null, ?BearerChallenge $challenge = null): static
+    {
+        if ($errorDescription !== null && !BearerChallenge::isValidErrorText($errorDescription)) {
+            throw new InvalidArgumentException(
+                'The error description must only contain characters allowed by RFC 6750, section 3'
+            );
+        }
+
+        $exception = new static(
+            $errorDescription ?? 'The authentication of the user does not meet the requirements of the protected resource.',
+            31,
+            'insufficient_user_authentication',
+            401
+        );
+
+        $exception->authenticationRequirements = $requirements;
+        $exception->setBearerChallenge($challenge ?? new BearerChallenge());
+
+        return $exception;
+    }
+
+    /**
+     * Get the requirements that an `insufficient_user_authentication` error is about.
+     */
+    public function getAuthenticationRequirements(): ?AuthenticationRequirements
+    {
+        return $this->authenticationRequirements;
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -464,7 +524,11 @@ class OAuthServerException extends Exception
         // optional and also part of the body, so leave it out if it does not fit.
         $description = BearerChallenge::isValidErrorText($this->getMessage()) ? $this->getMessage() : null;
 
-        return $challenge->toHeaderValue($this->errorType, $description);
+        return $challenge->toHeaderValue(
+            $this->errorType,
+            $description,
+            $this->authenticationRequirements?->toChallengeParameters() ?? []
+        );
     }
 
     /**

@@ -86,10 +86,13 @@ final class BearerChallenge
      * Do not pass an error when the request lacked authentication information
      * (RFC 6750, section 3.1).
      *
+     * @param array<string, string> $errorParameters Further parameters that explain the error, such as `acr_values` and
+     *                                               `max_age` (RFC 9470, section 3). Printable ASCII.
+     *
      * @throws InvalidArgumentException If the error or its description contains characters that are not allowed
      * @throws LogicException           If there is no parameter at all, which RFC 6750 section 3 does not allow
      */
-    public function toHeaderValue(?string $error = null, ?string $errorDescription = null): string
+    public function toHeaderValue(?string $error = null, ?string $errorDescription = null, array $errorParameters = []): string
     {
         foreach ([$error, $errorDescription] as $errorText) {
             if ($errorText !== null && !self::isValidErrorText($errorText)) {
@@ -103,6 +106,7 @@ final class BearerChallenge
             'realm' => $this->realm,
             'error' => $error,
             'error_description' => $errorDescription,
+            ...$errorParameters,
             'scope' => $this->scopes === [] ? null : implode(' ', $this->scopes),
             'resource_metadata' => $this->resourceMetadataUrl,
         ];

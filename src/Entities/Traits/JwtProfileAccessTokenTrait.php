@@ -20,6 +20,7 @@ use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token\Builder;
 use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
@@ -27,6 +28,7 @@ use LogicException;
 use RuntimeException;
 use SensitiveParameter;
 
+use function array_keys;
 use function array_unique;
 use function array_values;
 use function implode;
@@ -144,8 +146,17 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim('scope', $scope);
         }
 
+        $authenticationClaims = $this instanceof AuthenticationContextAwareInterface
+            ? $this->getAuthenticationContext()?->toClaims() ?? []
+            : [];
+
+        foreach ($authenticationClaims as $name => $value) {
+            $builder = $builder->withClaim($name, $value);
+        }
+
         foreach ($this->getExtraClaims() as $name => $value) {
-            if (in_array($name, [...RegisteredClaims::ALL, 'client_id', 'scope'], true)) {
+            // The application may set "acr" and "auth_time" itself, but not replace what was carried over from the login
+            if (in_array($name, [...RegisteredClaims::ALL, 'client_id', 'scope', ...array_keys($authenticationClaims)], true)) {
                 throw new LogicException(sprintf('The "%s" claim cannot be set as an extra claim', $name));
             }
 

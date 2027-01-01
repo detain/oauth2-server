@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
@@ -60,6 +61,7 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
                     'scopes'           => $this->refreshToken->getScopeIdentifiers(),
                     'user_id'          => $this->accessToken->getUserIdentifier(),
                     'expire_time'      => $this->refreshToken->getExpiryDateTime()->getTimestamp(),
+                    ...$this->getAuthenticationClaims(),
             ];
 
             $resources = $this->getRefreshTokenResources();
@@ -134,6 +136,21 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
         }
 
         return $this->accessToken instanceof ResourceRestrictedTokenInterface ? $this->accessToken->getResources() : [];
+    }
+
+    /**
+     * The `acr` and `auth_time` to store in the refresh token, so that they
+     * stay the same when the access token is renewed (RFC 9470, section 6.1).
+     * A subclass that builds its own refresh token payload must add them, or
+     * the next access token will not have them.
+     *
+     * @return array{acr?: string, auth_time?: int}
+     */
+    protected function getAuthenticationClaims(): array
+    {
+        return $this->accessToken instanceof AuthenticationContextAwareInterface
+            ? $this->accessToken->getAuthenticationContext()?->toClaims() ?? []
+            : [];
     }
 
     /**

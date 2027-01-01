@@ -19,6 +19,7 @@ use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token;
 use League\OAuth2\Server\CryptKeyInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
@@ -94,6 +95,13 @@ trait AccessTokenTrait
         $resources = $this->resolveResourceIndicators();
         if ($resources !== []) {
             $builder = $builder->withClaim('resource', $resources);
+        }
+
+        // RFC 9470, section 6.1
+        if ($this instanceof AuthenticationContextAwareInterface) {
+            foreach ($this->getAuthenticationContext()?->toClaims() ?? [] as $name => $value) {
+                $builder = $builder->withClaim($name, $value);
+            }
         }
 
         return $this->withJwtBuilder($builder)

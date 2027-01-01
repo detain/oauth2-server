@@ -26,6 +26,7 @@ use Lcobucci\JWT\Validation\Constraint\PermittedFor;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use Lcobucci\JWT\Validation\Validator;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -135,12 +136,20 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
             throw OAuthServerException::invalidToken('Access token has been revoked');
         }
 
-        return $request
+        $request = $request
             ->withAttribute('oauth_access_token_id', $claims['jti'])
             ->withAttribute('oauth_client_id', $claims['client_id'])
             ->withAttribute('oauth_user_id', $claims['sub'])
             ->withAttribute('oauth_scopes', $claims['scopes'])
-            ->withAttribute('oauth_audience', $claims['aud']);
+            ->withAttribute('oauth_audience', $claims['aud'])
+            ->withoutAttribute('oauth_acr')
+            ->withoutAttribute('oauth_auth_time');
+
+        foreach ($claims['authentication'] as $name => $value) {
+            $request = $request->withAttribute('oauth_' . $name, $value);
+        }
+
+        return $request;
     }
 
     /**
@@ -208,7 +217,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
      * types of RFC 7519, section 4.1. The parser converts "aud" and the dates,
      * so this looks at the claims as they were signed.
      *
-     * @return array{jti: non-empty-string, client_id: non-empty-string, sub: non-empty-string, aud: list<non-empty-string>, scopes: list<non-empty-string>}
+     * @return array{jti: non-empty-string, client_id: non-empty-string, sub: non-empty-string, aud: list<non-empty-string>, scopes: list<non-empty-string>, authentication: array{acr?: string, auth_time?: int}}
      */
     private function getValidatedClaims(UnencryptedToken $token): array
     {
@@ -257,6 +266,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
             'sub' => $this->getStringClaim($claims, 'sub'),
             'aud' => $validAudience,
             'scopes' => array_values(array_filter(explode(' ', $scope), static fn (string $value): bool => $value !== '')),
+            'authentication' => AuthenticationContext::fromClaims($claims)?->toClaims() ?? [],
         ];
     }
 

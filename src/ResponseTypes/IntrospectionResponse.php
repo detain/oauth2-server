@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use DateTimeInterface;
+use League\OAuth2\Server\AuthenticationContext;
 use Psr\Http\Message\ResponseInterface;
 
 use function array_filter;
@@ -140,6 +141,8 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
             'aud' => $audience,
             'iss' => $tokenData['iss'] ?? null,
             'jti' => $tokenData['jti'] ?? null,
+            // RFC 9470, section 6.2
+            ...AuthenticationContext::fromClaims($tokenData)?->toClaims() ?? [],
         ]);
     }
 

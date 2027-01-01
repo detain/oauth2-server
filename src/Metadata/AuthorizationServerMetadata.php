@@ -83,6 +83,7 @@ final class AuthorizationServerMetadata implements JsonSerializable
         'authorization_response_iss_parameter_supported',
         'device_authorization_endpoint',
         'protected_resources',
+        'acr_values_supported',
         'client_id_metadata_document_supported',
     ];
 
@@ -438,6 +439,17 @@ final class AuthorizationServerMetadata implements JsonSerializable
         }
 
         return $this->setList('protected_resources', $resources);
+    }
+
+    /**
+     * Set the supported authentication context class references. This tells clients that the server honours
+     * `acr_values` and `max_age` (RFC 9470 section 7), so call enableStepUpAuthentication() on the grants.
+     *
+     * @param string[] $acrValues
+     */
+    public function setAcrValuesSupported(array $acrValues): self
+    {
+        return $this->setList('acr_values_supported', $acrValues);
     }
 
     /**

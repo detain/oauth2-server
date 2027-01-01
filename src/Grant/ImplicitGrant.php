@@ -167,6 +167,7 @@ class ImplicitGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         }
 
         $authorizationRequest->setScopes($scopes);
+        $this->applyAuthenticationRequirements($authorizationRequest, $request, $finalRedirectUri);
 
         return $authorizationRequest;
     }
@@ -176,7 +177,11 @@ class ImplicitGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
      */
     public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
     {
-        if ($authorizationRequest->getUser() instanceof UserEntityInterface === false) {
+        $authenticationContext = $this->getVerifiedAuthenticationContext($authorizationRequest, $this->queryDelimiter);
+
+        $user = $authorizationRequest->getUser();
+
+        if ($user instanceof UserEntityInterface === false) {
             throw new LogicException('An instance of UserEntityInterface should be set on the AuthorizationRequest');
         }
 
@@ -190,15 +195,18 @@ class ImplicitGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
                 $authorizationRequest->getScopes(),
                 $this->getIdentifier(),
                 $authorizationRequest->getClient(),
-                $authorizationRequest->getUser()->getIdentifier()
+                $user->getIdentifier()
             );
 
-            $accessToken = $this->issueResourceRestrictedAccessToken(
-                $this->accessTokenTTL,
-                $authorizationRequest->getClient(),
-                $authorizationRequest->getUser()->getIdentifier(),
-                $finalizedScopes,
-                $this->getAuthorizedResources($authorizationRequest)
+            $accessToken = $this->issueWithAuthenticationContext(
+                $authenticationContext,
+                fn () => $this->issueResourceRestrictedAccessToken(
+                    $this->accessTokenTTL,
+                    $authorizationRequest->getClient(),
+                    $user->getIdentifier(),
+                    $finalizedScopes,
+                    $this->getAuthorizedResources($authorizationRequest)
+                )
             );
 
             // TODO: next major release: this method needs `ServerRequestInterface` as an argument
