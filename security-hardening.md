@@ -83,7 +83,7 @@ class RefreshTokenRepository implements RefreshTokenRepositoryInterface, Refresh
 * After a claim, `isAuthCodeRevoked()` or `isRefreshTokenRevoked()` has to return `true`.
 * The claim is made when the rest of the request has been validated, so an invalid request can't use up a code. If issuing the tokens fails after the claim, the client has to start again.
 * If the claim returns `false`, the client gets an `invalid_grant` error.
-* `claimRefreshToken()` is not called if you turned rotation off with `$server->revokeRefreshTokens(false)`.
+* If you turned rotation off with `$server->revokeRefreshTokens(false)`, `claimRefreshToken()` is only called when your [refresh token policy](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token) refuses the used token. Then only one request gets a last access token.
 
 ### Device codes
 
@@ -110,7 +110,7 @@ class DeviceCodeRepository implements DeviceCodeRepositoryInterface, DeviceCodeC
 
 The code is claimed when the user has approved the request and the rest of it has been validated. If the claim returns `false`, the client gets an `invalid_request` error. There is no reuse event for device codes.
 
-`persistDeviceCode()` needs care too. It is also called each time the client polls for a pending code, to store the time. The user may approve or deny the request at that moment, so **a poll must not overwrite a stored decision**. When you update an existing code and `getUserIdentifier()` of the entity is `null`, only store the value of `getLastPolledAt()`.
+`persistDeviceCode()` needs care too. It is also called each time the client polls for a pending code, to store the time. The user may approve or deny the request at that moment, and the code may even be claimed. So **it must not overwrite a stored decision, and never reset `revoked`**, or a used code works again. See [Device code grant](/authorization-server/device-code-grant/#the-entity-and-the-repository) for a complete repository.
 
 `completeDeviceAuthorizationRequest()` refuses codes that are expired, revoked or already completed by another user. The same user can still change the decision.
 
@@ -136,6 +136,7 @@ What a listener should do:
 
 * Revoke the refresh tokens **and** access tokens that came from the same authorization. Revoking everything for the client and the user, as above, is the simple way. If you record which tokens belong together, you can revoke only those: the events have `getAuthCodeId()`, or `getRefreshTokenId()` and `getAccessTokenId()`, and `finalizeScopes()` of the scope repository receives the identifier of the authorization code.
 * Remember that the authorization was revoked, and check that when new tokens are stored. If two requests run at the same moment, the one that won may store its tokens after your listener has run.
+* Catch the exceptions of your own code. The library does not, so the client gets the error response of your application instead of `invalid_grant`.
 * Log the identifiers, not the request. `getRequest()` contains the raw token and the client secret.
 
 `AUTH_CODE_REUSED` is only emitted if the client, the redirect URI and the code verifier are right, so someone who only has a stolen code can't use it to get the tokens of the real client revoked. `REFRESH_TOKEN_REUSED` is only emitted for the client that the token was issued to. Public clients don't authenticate, so for them anyone who has the used token can trigger it. Neither event is emitted for expired codes and tokens.
@@ -180,9 +181,9 @@ Use [rate limiting](#rate-limiting) as well.
 
 The library does not limit the number of requests. Do that in your application or web server, for every endpoint that the library handles:
 
-* **Token endpoint.** It is where secrets, codes and refresh tokens can be guessed. With [DPoP](/authorization-server/dpop/), it also stores an entry for every valid proof, before the client is authenticated. Anyone can create valid proofs.
-* **[Pushed authorization requests](/authorization-server/pushed-authorization-requests/).** Anyone who knows the identifier of a public client can store up to 32 KiB per request. Delete expired rows often.
-* **Device authorization endpoint.** It stores a code for every request of a public client. Also limit how often a user code can be tried on your verification page, because user codes are short.
+* **Token endpoint.** It is where secrets, codes and refresh tokens can be guessed. With [DPoP](/authorization-server/dpop/), it also stores an entry for the proof of every successful request.
+* **[Pushed authorization requests](/authorization-server/pushed-authorization-requests/).** Anyone who knows the identifier of a public client can store up to 64 KiB per request. Delete expired rows often.
+* **[Device authorization endpoint](/authorization-server/device-code-grant/).** It stores a code for every request of a public client. Also limit how often a user code can be tried on your verification page, because user codes are short.
 * **[Revocation and introspection](/authorization-server/token-revocation-and-introspection/).**
 
 To slow down somebody who guesses secrets, count the [`client.authentication.failed`](/authorization-server/events/) events per client and per address. Don't lock a client out completely after a number of failures, or anyone who knows its identifier can do that.

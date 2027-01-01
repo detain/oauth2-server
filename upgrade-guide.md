@@ -36,23 +36,27 @@ Requests with a `resource` parameter ([RFC 8707](https://tools.ietf.org/html/rfc
 
 Every well-formed URI is accepted as a resource until you add a listener. See [Resource indicators](/authorization-server/resource-indicators/), also for custom response types and for grants that override `issueAccessToken()`.
 
-`getNewToken()` of the access token repository is called one more time for requests with resources. It must not store anything.
+### Access Token Repository
+
+`getNewToken()` of the access token repository is now called before the authorization code is used up or the old tokens are revoked, and one more time for requests with resources. It may be called for a token that is never issued, so it must not store anything.
 
 ### Access Token Validation
 
-`BearerTokenValidator` now rejects JWTs without a `jti` or `scopes` claim, such as ID tokens that were signed with the same key. The access tokens of `AccessTokenTrait` have both. If your access token entity creates the JWT itself, make sure that they are there.
+`BearerTokenValidator` now rejects JWTs without `scopes` or without a string as `jti`, such as ID tokens that were signed with the same key. The access tokens of `AccessTokenTrait` have both. If your access token entity creates the JWT itself, make sure that they are there.
 
 It also rejects:
 
 - JWTs without an audience (`aud`). Previously `oauth_client_id` was `null` for them.
-- Tokens that are bound to a key, which have a `cnf` claim with a `jkt` member, unless you enable [DPoP](/authorization-server/dpop/) on the resource server. This library only issues such tokens if you enable DPoP on the authorization server.
-- [JWT profile access tokens](/authorization-server/jwt-access-tokens/), which need `JwtProfileTokenValidator`.
+- Tokens with a `cnf` claim, which are bound to a key. Those with a `jkt` member need [DPoP](/authorization-server/dpop/) on the resource server. This library only issues them if you enable DPoP on the authorization server. If you add another member yourself, such as `x5t#S256` for mutual TLS, **check it in your application and name it with `setOtherConfirmationMethods(['x5t#S256'])`** on the validator.
+- [JWT profile access tokens](/authorization-server/jwt-access-tokens/) (`at+jwt`), which need `JwtProfileTokenValidator`.
+
+The validators also remove request attributes that they know, such as `oauth_audience`, if the token does not have the value. Set attributes of your own after the validation, or give them other names.
 
 ### Device Code Grant
 
 - Confidential clients have to authenticate on the device authorization endpoint.
 - `completeDeviceAuthorizationRequest()` throws an `OAuthServerException` if the code is expired, revoked or already completed by another user. Previously it accepted them.
-- `persistDeviceCode()` is called when a client polls for a pending code, as before. Check that yours does not overwrite a decision that the user made in the meantime, see [Security hardening](/security-hardening/#device-codes).
+- `persistDeviceCode()` is called when a client polls for a pending code, as before. Check that yours does not overwrite a decision that the user made in the meantime, and never resets `revoked`, see [Device code grant](/authorization-server/device-code-grant/#the-entity-and-the-repository).
 
 ### Client Authentication
 
@@ -61,7 +65,8 @@ These changes apply to the token endpoint and to every other endpoint where clie
 - A confidential client that sends no secret now gets `invalid_client` with the status 401 (code 4). Previously it was `invalid_request` with the status 400 (code 3). The same goes for a request without a `client_id` whose `Authorization` header does not name a client. A request with neither still gets `invalid_request`.
 - The event `client.authentication.failed` is emitted for these requests too. If you lock out or slow down clients with it, expect more events.
 - **Requests with both a Basic header and a `client_secret` in the body are refused** with `invalid_request`, even if both are right. Previously the header was ignored. The same goes for a Basic header and a body with different client identifiers. Check your logs for such clients before you upgrade. The `client_id` alone may still be sent next to the header.
-- A Basic header that can't be decoded or has no user name is refused with `invalid_client`. Previously it was ignored if the body had credentials.
+- A Basic header that can't be decoded, is empty or has no user name is refused with `invalid_client`. So is a second `Authorization` header next to a Basic header. Previously both were ignored if the body had credentials.
+- **This also affects HTTP Basic that is meant for something else**, such as a proxy or the password of a staging site in front of the token endpoint. Its credentials now count as those of the client. Let the proxy remove the `Authorization` header after it has checked it, if your clients send their credentials in the body. Or protect the site in another way, for example by IP address.
 - Requests with a `client_assertion` or `client_assertion_type` parameter are refused with `invalid_client`, unless you set a validator for them. Previously the parameters were ignored.
 
 See [Client authentication](/authorization-server/client-authentication/).
@@ -70,7 +75,9 @@ See [Client authentication](/authorization-server/client-authentication/).
 
 Scopes may only have the characters that [RFC 6749](https://tools.ietf.org/html/rfc6749#section-3.3) allows: printable ASCII except for the space, `"` and `\`. Others are refused with `invalid_scope` before the scope repository is asked. If you have scopes with other characters, such as umlauts, rename them before you upgrade.
 
-This also applies to authorization codes and refresh tokens that were issued earlier. A refresh token with such a scope is not used up by the failed request. The client can still use it if it sends a `scope` parameter without the affected scopes.
+A `scope` parameter with more than 65,536 characters is refused with `invalid_request`.
+
+The rule for characters also applies to authorization codes and refresh tokens that were issued earlier. A refresh token with such a scope is not used up by the failed request. The client can still use it if it sends a `scope` parameter without the affected scopes.
 
 ### Keys
 
@@ -91,7 +98,12 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 
 ### Dependencies
 
-`lcobucci/jwt` 5.6.3 or higher is required. `psr/http-factory` is a new direct dependency. It only has interfaces, for the new PSR-15 middleware.
+`lcobucci/jwt` 5.6.3 or 5.7.1 and higher is required. 5.7.0 is excluded because of a bug in checking critical header extensions. `psr/http-factory` and `psr/http-server-handler` are new direct dependencies. They only have interfaces, for the new PSR-15 middleware.
+
+### Custom Grants and Response Types
+
+- Every token request, and the completion of every authorization request, runs on a copy of the grant. If your own grant collects something in a property, such as a counter, it is lost after the request. Keep it in an object that the grant refers to.
+- `AbstractGrant` has more protected methods, such as `prepareAccessToken()`, `resolveResources()`, `getScopeIdentifiers()` and `now()`. `BearerTokenResponse` has `getTokenType()` and `getRefreshTokenBinding()`, among others. If your class already has a method with the name of one of them, rename yours.
 
 ### Other Changes to Existing Behaviour
 
@@ -101,7 +113,7 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 - `isAuthCodeRevoked()` is called after the client, the redirect URI and the code verifier have been checked. Previously it was called before.
 - Spaces at the start and end of the `password` and `state` parameters are preserved.
 - A refresh token with a malformed payload is refused with `invalid_grant`. Previously it caused a `TypeError`.
-- A `LogicException` from your repositories during a code exchange is no longer reported as an `invalid_request` error about decrypting the code.
+- A `LogicException` from your repositories, or from a listener for a reused code, is no longer reported as an `invalid_request` error about decrypting the code.
 
 ## 7.x.x &rarr; 8.x.x
 
