@@ -135,7 +135,7 @@ class RefreshTokenGrant extends AbstractGrant
         $responseType->setAccessToken($accessToken);
 
         // The new refresh token must keep its original scopes, even if the access token has fewer
-        $refreshToken = $this->issueRefreshToken($accessToken, $oldRefreshToken['scopes']);
+        $refreshToken = $this->issueRefreshTokenWithScopes($accessToken, $oldRefreshToken['scopes']);
 
         if ($refreshToken !== null) {
             $this->getEmitter()->emit(new RequestRefreshTokenEvent(RequestEvent::REFRESH_TOKEN_ISSUED, $request, $refreshToken));

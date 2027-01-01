@@ -58,7 +58,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Changed
 
-- Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both (upstream PR #1537)
+- Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both. A refresh token that an override of `AbstractGrant::issueRefreshToken()` creates itself gets the original scopes too, after the override has returned it (upstream PR #1537)
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
 - `BearerTokenValidator` rejects access tokens of the type `at+jwt` (RFC 9068), because it cannot check their audience
 - `BearerTokenValidator` and `JwtProfileTokenValidator` remove the request attributes that they know but that do not belong to the access token, for example `oauth_audience`

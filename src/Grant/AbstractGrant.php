@@ -144,6 +144,13 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      */
     private array $accessTokenResources = [];
 
+    /**
+     * The scopes of the refresh token that is being issued, see {@see issueRefreshTokenWithScopes()}
+     *
+     * @var string[]|null
+     */
+    private ?array $refreshTokenScopes = null;
+
     public function setScopeRepository(ScopeRepositoryInterface $scopeRepository): void
     {
         $this->scopeRepository = $scopeRepository;
@@ -967,20 +974,65 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     }
 
     /**
-     * @param string[]|null $scopeIdentifiers
+     * Issue a refresh token that may have other scopes than the access token.
+     *
+     * issueRefreshToken() may be overridden, so it cannot get another parameter.
+     *
+     * @param string[] $scopeIdentifiers
      *
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
      */
-    protected function issueRefreshToken(
+    protected function issueRefreshTokenWithScopes(
         AccessTokenEntityInterface $accessToken,
-        ?array $scopeIdentifiers = null
+        array $scopeIdentifiers
     ): ?RefreshTokenEntityInterface {
+        $this->refreshTokenScopes = $scopeIdentifiers;
+
+        try {
+            $refreshToken = $this->issueRefreshToken($accessToken);
+        } finally {
+            $unusedScopes = $this->takeRefreshTokenScopes();
+        }
+
+        // An override that creates the refresh token itself does not know about the scopes, and the token then has those
+        // of the access token. Any other scopes are a decision of the override.
+        if (
+            $refreshToken !== null
+            && $unusedScopes !== null
+            && $refreshToken->getScopeIdentifiers() === self::getScopeIdentifiers($accessToken)
+        ) {
+            $refreshToken->setScopeIdentifiers($unusedScopes);
+        }
+
+        return $refreshToken;
+    }
+
+    /**
+     * @return string[]|null
+     */
+    private function takeRefreshTokenScopes(): ?array
+    {
+        $scopeIdentifiers = $this->refreshTokenScopes;
+        $this->refreshTokenScopes = null;
+
+        return $scopeIdentifiers;
+    }
+
+    /**
+     * Issue a refresh token with the scopes of the access token, or those of {@see issueRefreshTokenWithScopes()}
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     */
+    protected function issueRefreshToken(AccessTokenEntityInterface $accessToken): ?RefreshTokenEntityInterface
+    {
+        // Read this before the application is called, which may let another request run if the grant is shared
+        $scopeIdentifiers = $this->takeRefreshTokenScopes() ?? self::getScopeIdentifiers($accessToken);
+
         if ($this->supportsGrantType($accessToken->getClient(), 'refresh_token') === false) {
             return null;
         }
-
-        $scopeIdentifiers ??= self::getScopeIdentifiers($accessToken);
 
         if ($this->isRefreshTokenAllowed($accessToken, $scopeIdentifiers) === false) {
             return null;
