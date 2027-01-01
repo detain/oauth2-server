@@ -35,8 +35,8 @@ $scopeRepository = new ScopeRepository(); // instance of ScopeRepositoryInterfac
 $accessTokenRepository = new AccessTokenRepository(); // instance of AccessTokenRepositoryInterface
 
 // Path to public and private keys
-$privateKey = 'file://path/to/private.key';
-//$privateKey = new CryptKey('file://path/to/private.key', 'passphrase'); // if private key has a pass phrase
+$privateKey = 'file:///path/to/private.key';
+//$privateKey = new \League\OAuth2\Server\CryptKey('file:///path/to/private.key', 'passphrase'); // if private key has a pass phrase
 $encryptionKey = \Defuse\Crypto\Key::loadFromAsciiSafeString(getenv('OAUTH_ENCRYPTION_KEY')); // generate using vendor/bin/generate-defuse-key
 
 // Setup the authorization server
@@ -62,28 +62,29 @@ _Please note: These examples here demonstrate usage with the Slim Framework; Sli
 The client will request an access token so create an `/access_token` endpoint.
 
 ~~~ php
-$app->post('/access_token', function (ServerRequestInterface $request, ResponseInterface $response) use ($app) {
+use League\OAuth2\Server\Exception\OAuthServerException;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 
-    /* @var \League\OAuth2\Server\AuthorizationServer $server */
-    $server = $app->getContainer()->get(AuthorizationServer::class);
+$app->post('/access_token', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
 
     try {
-    
+
         // Try to respond to the request
         return $server->respondToAccessTokenRequest($request, $response);
-        
-    } catch (\League\OAuth2\Server\Exception\OAuthServerException $exception) {
-    
+
+    } catch (OAuthServerException $exception) {
+
         // All instances of OAuthServerException can be formatted into a HTTP response
         return $exception->generateHttpResponse($response);
-        
-    } catch (\Exception $exception) {
-    
-        // Unknown exception
-        $body = new Stream('php://temp', 'r+');
-        $body->write($exception->getMessage());
-        return $response->withStatus(500)->withBody($body);
-        
+
+    } catch (\Throwable $exception) {
+
+        // Don't send the message to the client. It can contain details of your database or configuration
+        error_log((string) $exception);
+
+        return $response->withStatus(500);
+
     }
 });
 ~~~

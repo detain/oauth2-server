@@ -81,8 +81,8 @@ $accessTokenRepository = new AccessTokenRepository(); // instance of AccessToken
 $authCodeRepository = new AuthCodeRepository(); // instance of AuthCodeRepositoryInterface
 $refreshTokenRepository = new RefreshTokenRepository(); // instance of RefreshTokenRepositoryInterface
 
-$privateKey = 'file://path/to/private.key';
-//$privateKey = new CryptKey('file://path/to/private.key', 'passphrase'); // if private key has a pass phrase
+$privateKey = 'file:///path/to/private.key';
+//$privateKey = new \League\OAuth2\Server\CryptKey('file:///path/to/private.key', 'passphrase'); // if private key has a pass phrase
 $encryptionKey = \Defuse\Crypto\Key::loadFromAsciiSafeString(getenv('OAUTH_ENCRYPTION_KEY')); // generate using vendor/bin/generate-defuse-key
 
 // Setup the authorization server
@@ -109,74 +109,179 @@ $server->enableGrantType(
 );
 ~~~
 
+To let clients use the refresh tokens, also enable the [refresh token grant](/authorization-server/refresh-token-grant/#setup) on the same server. Without it, they get refresh tokens that they can't use.
+
 ## Implementation
 
 _Please note: These examples here demonstrate usage with the Slim Framework; Slim is not a requirement to use this library, you just need something that generates PSR7-compatible HTTP requests and responses._
 
-The client will redirect the user to an authorization endpoint.
+### The authorization endpoint
+
+The client will redirect the user to an authorization endpoint. It validates the request, the user logs in and decides on a consent page, and the user is sent back to the client. This is a complete example, which you can also use for the implicit grant.
+
+The pending request is kept in the session. Start it with these settings. `Lax` is needed because the user comes from the site of the client:
 
 ~~~ php
+session_start([
+    'cookie_secure' => true,
+    'cookie_httponly' => true,
+    'cookie_samesite' => 'Lax',
+    'use_strict_mode' => true,
+]);
+~~~
+
+~~~ php
+use League\OAuth2\Server\Exception\OAuthServerException;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->get('/authorize', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
-   
     try {
-    
-        // Validate the HTTP request and return an AuthorizationRequest object.
+        // Validate the HTTP request and return an AuthorizationRequest object
         $authRequest = $server->validateAuthorizationRequest($request);
-        
-        // The auth request object can be serialized and saved into a user's session.
-        // You will probably want to redirect the user at this point to a login endpoint.
-        
-        // Once the user has logged in set the user on the AuthorizationRequest
-        $authRequest->setUser(new UserEntity()); // an instance of UserEntityInterface
-        
-        // At this point you should redirect the user to an authorization page.
-        // This form will ask the user to approve the client and the scopes requested.
-        
-        // Once the user has approved or denied the client update the status
-        // (true = approved, false = denied)
-        $authRequest->setAuthorizationApproved(true);
-        
-        // Return the HTTP redirect response
-        return $server->completeAuthorizationRequest($authRequest, $response);
-        
     } catch (OAuthServerException $exception) {
-    
         // All instances of OAuthServerException can be formatted into a HTTP response
         return $exception->generateHttpResponse($response);
-        
-    } catch (\Exception $exception) {
-    
-        // Unknown exception
-        $body = new Stream(fopen('php://temp', 'r+'));
-        $body->write($exception->getMessage());
-        return $response->withStatus(500)->withBody($body);
-        
+    }
+
+    // The user can have several tabs open, so each request gets a random key of its own. Keep the last 10
+    $key = bin2hex(random_bytes(16));
+    $_SESSION['authorizations'] = array_slice(
+        [$key => $authRequest] + ($_SESSION['authorizations'] ?? []),
+        0,
+        10,
+        true
+    );
+
+    return $response->withStatus(303)->withHeader('Location', '/consent?key=' . $key);
+});
+~~~
+
+The consent page names the client and the scopes. The form is sent with POST, and has the key of the request and a token against [CSRF](https://en.wikipedia.org/wiki/Cross-site_request_forgery):
+
+~~~ php
+use League\OAuth2\Server\Exception\OAuthServerException;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
+$app->get('/consent', function (ServerRequestInterface $request, ResponseInterface $response) {
+    $key = $request->getQueryParams()['key'] ?? null;
+    $authRequest = is_string($key) ? $_SESSION['authorizations'][$key] ?? null : null;
+
+    // No other site may show this page in a frame
+    $response = $response->withHeader('Content-Security-Policy', "frame-ancestors 'none'");
+
+    if ($authRequest === null) {
+        $response->getBody()->write('This request has expired. Please go back to the application and try again.');
+
+        return $response->withStatus(400);
+    }
+
+    if (!isset($_SESSION['user_id'])) {
+        return $response->withStatus(303)->withHeader('Location', '/login?key=' . $key);
+    }
+
+    $_SESSION['csrf_token'] ??= bin2hex(random_bytes(32));
+
+    $client = htmlspecialchars($authRequest->getClient()->getName());
+    $scopes = htmlspecialchars(implode(', ', array_map(
+        static fn ($scope) => $scope->getIdentifier(),
+        $authRequest->getScopes()
+    )));
+
+    $response->getBody()->write(<<<HTML
+        <p>{$client} asks for access to your account: {$scopes}</p>
+        <form method="post" action="/consent">
+            <input type="hidden" name="key" value="{$key}">
+            <input type="hidden" name="csrf_token" value="{$_SESSION['csrf_token']}">
+            <button name="decision" value="approve">Allow</button>
+            <button name="decision" value="deny">Deny</button>
+        </form>
+        HTML);
+
+    return $response;
+});
+
+$app->post('/consent', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
+    $form = (array) $request->getParsedBody();
+    $key = $form['key'] ?? null;
+    $token = $form['csrf_token'] ?? null;
+    $authRequest = is_string($key) ? $_SESSION['authorizations'][$key] ?? null : null;
+
+    if (
+        $authRequest === null
+        || !isset($_SESSION['user_id'], $_SESSION['csrf_token'])
+        || !is_string($token)
+        || !hash_equals($_SESSION['csrf_token'], $token)
+    ) {
+        $response->getBody()->write('This request has expired. Please go back to the application and try again.');
+
+        return $response->withStatus(400);
+    }
+
+    unset($_SESSION['authorizations'][$key]);
+
+    $user = new UserEntity(); // your class, it implements UserEntityInterface and uses EntityTrait
+    $user->setIdentifier($_SESSION['user_id']);
+
+    $authRequest->setUser($user);
+    $authRequest->setAuthorizationApproved(($form['decision'] ?? null) === 'approve');
+
+    try {
+        // Redirect the user back to the client
+        return $server->completeAuthorizationRequest($authRequest, $response);
+    } catch (OAuthServerException $exception) {
+        // Also if the user denied the request
+        return $exception->generateHttpResponse($response);
     }
 });
 ~~~
+
+The login page is your own code. When the password has been checked, give the session a new identifier and go back to the consent page:
+
+~~~ php
+session_regenerate_id(true);
+unset($_SESSION['csrf_token']);
+$_SESSION['user_id'] = $userId; // a string
+
+return $response->withStatus(303)->withHeader('Location', '/consent?key=' . rawurlencode($key));
+~~~
+
+* **Don't keep only one pending request in the session.** A link or popup of an attacker could replace it while the consent page is open, and the user would approve another client than the one on the page.
+* **Never approve in a GET request**, and always check the token of the form. Otherwise another site can approve in the name of the user. Protect the login form against CSRF too.
+* Send the `Content-Security-Policy` header with the login page and your error pages as well.
+* On logout, destroy the session. The pending requests belong to it.
+* If anyone can register a client, read [Redirects before the login](/security-hardening/#redirects-before-the-login) too.
+* Other exceptions than `OAuthServerException` are faults of the server. Let the error handler of your framework log them and send a plain 500 response. Their messages can contain details of your database or configuration.
+
+### The token endpoint
 
 The client will request an access token using an authorization code so create an `/access_token` endpoint.
 
 ~~~ php
+use League\OAuth2\Server\Exception\OAuthServerException;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->post('/access_token', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
 
     try {
-    
+
         // Try to respond to the request
         return $server->respondToAccessTokenRequest($request, $response);
 
-    } catch (\League\OAuth2\Server\Exception\OAuthServerException $exception) {
-    
+    } catch (OAuthServerException $exception) {
+
         // All instances of OAuthServerException can be formatted into a HTTP response
         return $exception->generateHttpResponse($response);
-        
-    } catch (\Exception $exception) {
-    
-        // Unknown exception
-        $body = new Stream(fopen('php://temp', 'r+'));
-        $body->write($exception->getMessage());
-        return $response->withStatus(500)->withBody($body);
+
+    } catch (\Throwable $exception) {
+
+        // Don't send the message to the client. It can contain details of your database or configuration
+        error_log((string) $exception);
+
+        return $response->withStatus(500);
+
     }
 });
 ~~~
-

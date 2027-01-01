@@ -72,15 +72,12 @@ $authCodeGrant->enableStepUpAuthentication();
 
 Without this call, `acr_values` and `max_age` are ignored.
 
-At the authorization endpoint, compare what the client asks for with how the user is logged in:
+On the consent page of the [example](/authorization-server/auth-code-grant/#the-authorization-endpoint), before you show the form, compare what the client asks for with how the user is logged in:
 
 ~~~ php
 use League\OAuth2\Server\AuthenticationContext;
 
-$authRequest = $server->validateAuthorizationRequest($request);
-
-// Keep $authRequest in the session while the user logs in
-
+// $authRequest is the pending request from the session, which stays there while the user logs in
 // $session is your own code. Null if the user is not logged in
 $context = $session->isLoggedIn()
     ? new AuthenticationContext(acr: $session->getAcr(), authTime: $session->getAuthenticatedAt())
@@ -98,7 +95,7 @@ if ($context === null || $requirements?->isMetBy($context) === false) {
 $authRequest->setAuthenticationContext($context);
 ~~~
 
-After that, set the user and the approval and call `completeAuthorizationRequest()` as usual.
+After that, show the form, and complete the request as usual.
 
 * **Report what really happened.** `authTime` is when the user last entered credentials, not when a session was resumed or consent was given.
 * **Always report both `acr` and `authTime`** if you know them, whatever the client asked for. A resource server can't check a value that is missing.
@@ -110,6 +107,8 @@ After that, set the user and the approval and call `completeAuthorizationRequest
 If, for example, the user has no second factor, report what was reached and complete the request:
 
 ~~~ php
+use League\OAuth2\Server\AuthenticationContext;
+
 $authRequest->setAuthenticationContext(new AuthenticationContext()); // nothing was reached
 
 $server->completeAuthorizationRequest($authRequest, $response);
@@ -129,4 +128,5 @@ Tell clients that the server supports the parameters with `setAcrValuesSupported
 * An `authTime` more than 60 seconds in the future causes a `LogicException` too.
 * The parameters pass through the browser, where they can be removed. The token then truthfully says how the user logged in, and the resource server rejects it. The check in the resource server is the one that counts.
 * Tokens of the device code, password and client credentials grants have neither value. Only the authorization code and implicit grants support this.
-* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getRefreshTokenAuthenticationContext()`. Otherwise the values are lost on refresh.
+* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getRefreshTokenAuthenticationContext()`. Otherwise a `LogicException` is thrown.
+* A grant that overrides `completeAuthorizationRequest()` has to check and keep the authentication too, or a `LogicException` is thrown. See [Custom grants](/authorization-server/custom-grants/#subclasses-of-the-existing-grants).

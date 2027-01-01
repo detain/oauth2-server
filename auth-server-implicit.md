@@ -37,7 +37,7 @@ If the user approves the client they will be redirected back to the client with 
 
 The parameters are in the fragment of the redirect URI, after the `#`. The second argument of `ImplicitGrant`, which used to change that, is deprecated. In the unreleased version of this fork, anything but `#` throws a `LogicException`, because access tokens in the query string end up in log files.
 
-****Note**** this grant does <u>not</u> return a refresh token.
+**Note:** this grant does <u>not</u> return a refresh token.
 
 ## Setup
 
@@ -48,10 +48,9 @@ Wherever you initialize your objects, initialize a new instance of the authoriza
 $clientRepository = new ClientRepository(); // instance of ClientRepositoryInterface
 $scopeRepository = new ScopeRepository(); // instance of ScopeRepositoryInterface
 $accessTokenRepository = new AccessTokenRepository(); // instance of AccessTokenRepositoryInterface
-$authCodeRepository = new AuthCodeRepository(); // instance of AuthCodeRepositoryInterface
 
-$privateKey = 'file://path/to/private.key';
-//$privateKey = new CryptKey('file://path/to/private.key', 'passphrase'); // if private key has a pass phrase
+$privateKey = 'file:///path/to/private.key';
+//$privateKey = new \League\OAuth2\Server\CryptKey('file:///path/to/private.key', 'passphrase'); // if private key has a pass phrase
 $encryptionKey = \Defuse\Crypto\Key::loadFromAsciiSafeString(getenv('OAUTH_ENCRYPTION_KEY')); // generate using vendor/bin/generate-defuse-key
 
 // Setup the authorization server
@@ -65,56 +64,11 @@ $server = new \League\OAuth2\Server\AuthorizationServer(
 
 // Enable the implicit grant on the server
 $server->enableGrantType(
-    new ImplicitGrant(new \DateInterval('PT1H')),
+    new \League\OAuth2\Server\Grant\ImplicitGrant(new \DateInterval('PT1H')),
     new \DateInterval('PT1H') // access tokens will expire after 1 hour
 );
 ~~~
 
 ## Implementation
 
-_Please note: These examples here demonstrate usage with the Slim Framework; Slim is not a requirement to use this library, you just need something that generates PSR7-compatible HTTP requests and responses._
-
-The client will redirect the user to an authorization endpoint.
-
-~~~ php
-$app->get('/authorize', function (ServerRequestInterface $request, ResponseInterface $response) use ($app) {
-
-    /* @var \League\OAuth2\Server\AuthorizationServer $server */
-    $server = $app->getContainer()->get(AuthorizationServer::class);
-
-    try {
-
-        // Validate the HTTP request and return an AuthorizationRequest object.
-        $authRequest = $server->validateAuthorizationRequest($request);
-        
-        // The auth request object can be serialized and saved into a user's session.
-        // You will probably want to redirect the user at this point to a login endpoint.
-        
-        // Once the user has logged in set the user on the AuthorizationRequest
-        $authRequest->setUser(new UserEntity()); // an instance of UserEntityInterface
-         
-        // At this point you should redirect the user to an authorization page.
-        // This form will ask the user to approve the client and the scopes requested.
-        
-        // Once the user has approved or denied the client update the status
-        // (true = approved, false = denied)
-        $authRequest->setAuthorizationApproved(true);
-        
-        // Return the HTTP redirect response
-        return $server->completeAuthorizationRequest($authRequest, $response);
-        
-    } catch (OAuthServerException $exception) {
-        
-        // All instances of OAuthServerException can be formatted into a HTTP response
-        return $exception->generateHttpResponse($response);
-        
-    } catch (\Exception $exception) {
-        
-        // Unknown exception
-        $body = new Stream('php://temp', 'r+');
-        $body->write($exception->getMessage());
-        return $response->withStatus(500)->withBody($body);
-        
-    }
-});
-~~~
+The client will redirect the user to an authorization endpoint. It is the same as for the authorization code grant, with the login and the consent page. Use the [example on that page](/authorization-server/auth-code-grant/#the-authorization-endpoint). There is no request to the token endpoint.

@@ -44,12 +44,12 @@ Until there are tokens, it gets one of these errors:
 | --- | --- | --- |
 | `authorization_pending` | 400 | The user has not decided yet. Try again after the interval |
 | `slow_down` | 400 | The same, but the last request was less than the interval ago. The client has to wait 5 seconds longer between requests from now on |
-| `access_denied` | 401 | The user denied the request |
+| `access_denied` | 400 | The user denied the request |
 | `expired_token` | 400 | The device code has expired. Start again |
 | `invalid_grant` | 400 | The device code does not exist |
 | `invalid_request` | 400 | The device code was already used, or belongs to another client |
 
-After the approval the response is the usual one, with an access token and, if the client [may have one](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token), a refresh token.
+After the approval the response is the usual one, with an access token and, if the client [may have one](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token), a refresh token. To let clients use it, also enable the [refresh token grant](/authorization-server/refresh-token-grant/#setup) on the same server.
 
 ## The entity and the repository
 
@@ -240,6 +240,9 @@ $server->enableGrantType($grant, new \DateInterval('PT1H'));
 Besides the [token endpoint](/authorization-server/refresh-token-grant/#implementation), you need the device authorization endpoint:
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->post('/device_authorization', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
 
     try {
@@ -258,10 +261,14 @@ If you publish [server metadata](/authorization-server/metadata/#other-endpoints
 
 ## The verification page
 
-This page is your own code. Let the user log in first, and then ask for the user code:
+This page is your own code. It needs the same protection as the [consent page](/authorization-server/auth-code-grant/#the-authorization-endpoint). Let the user log in first, and then ask for the user code in a form that is sent with POST:
 
 ~~~ php
 // $session, $attempts and $page are your own code
+if (!$session->isValidCsrfToken($request->getParsedBody()['csrf_token'] ?? null)) {
+    return $page->showError('Please try again.');
+}
+
 if (!$attempts->isAllowed($session->getUserId())) {
     return $page->showError('Too many attempts. Try again later.');
 }
@@ -277,23 +284,46 @@ if ($deviceCode === null) {
     return $page->showError('This code is unknown or has expired.');
 }
 
-// Never send the device code to the browser
-$session->set('device_code', $deviceCode);
+// Never send the device code to the browser. The user may have several tabs open, so keep it by its user code
+$session->set('device_code.' . $userCode, $deviceCode);
 
-return $page->askForApproval($deviceCode);
+// A second form, with $userCode in a hidden field
+return $page->askForApproval($deviceCode, $userCode);
 ~~~
 
-Show which client asks for which scopes. When the user has decided, store the decision:
+On the approval page, show which client asks for which scopes, **show the user code, and ask whether the device shows the same one**. When the user has decided, store the decision:
 
 ~~~ php
-$server->completeDeviceAuthorizationRequest($session->get('device_code'), $session->getUserId(), $approved);
+if (!$session->isValidCsrfToken($request->getParsedBody()['csrf_token'] ?? null)) {
+    return $page->showError('Please try again.');
+}
+
+// The code from the hidden field, so that the decision is about the device on the page
+$userCode = $request->getParsedBody()['user_code'] ?? null;
+$deviceCode = is_string($userCode) ? $session->get('device_code.' . $userCode) : null;
+
+if ($deviceCode === null) {
+    return $page->showError('This code is unknown or has expired.');
+}
+
+$approved = ($request->getParsedBody()['decision'] ?? null) === 'approve';
+$server->completeDeviceAuthorizationRequest($deviceCode, $session->getUserId(), $approved);
+
+// Something else may have been faster, so look at what was stored
+$stored = $deviceCodeRepository->getDeviceCodeEntityByDeviceCode($deviceCode);
+
+if ($stored?->getUserIdentifier() !== $session->getUserId() || $stored->getUserApproved() !== $approved) {
+    return $page->showError('Your decision came too late.');
+}
+
+return $page->showDecision($approved);
 ~~~
 
-It throws an `OAuthServerException` if the code is expired, was used, or was completed by another user. The same user can change the decision until the client has its tokens.
+`completeDeviceAuthorizationRequest()` throws an `OAuthServerException` if the code is expired, was used, or was completed by another user. The same user can change the decision until the client has its tokens. If somebody approves, then changes to "deny", and the device polls in between, it has its tokens already. Offer to revoke them in that case.
 
 * **Limit the attempts.** A user code has 8 letters of an alphabet of 20, which is about 34 bits. That is only enough if nobody can try many of them. Limit the attempts per user and per address, and give the codes a short lifetime.
-* **Ask for the approval even if the code came from the URL.** An attacker can start the flow and send the link or the code to somebody else. If that person approves, the attacker gets the tokens. Tell users to continue only if they have the device in front of them and have just started this themselves.
-* Protect the form against CSRF, like any other.
+* **Ask for the approval even if the code came from the URL.** With `verification_uri_complete`, only fill in the code in the first form, and let the user send it. An attacker can start the flow and send the link or the code to somebody else. If that person approves, the attacker gets the tokens. Tell users to continue only if they have the device in front of them and have just started this themselves.
+* Send `Content-Security-Policy: frame-ancestors 'none'` with these pages.
 
 ## What can go wrong
 
