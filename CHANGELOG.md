@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthorizationServer::getEnabledGrantTypes()` and the optional `AuthorizationEndpointMetadataInterface` for grants that use the authorization endpoint
 - Opt-in support for RFC 9068 JWT access tokens: `JwtProfileAccessTokenTrait` issues them and `JwtProfileTokenValidator` validates them
 - `OAuthServerException::invalidToken()`, which responds with the `invalid_token` error of RFC 6750 and a `WWW-Authenticate` header
+- OAuth 2.0 Protected Resource Metadata (RFC 9728) with `ProtectedResourceMetadata`
+- Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()`
+- `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()`
 
 ### Changed
 

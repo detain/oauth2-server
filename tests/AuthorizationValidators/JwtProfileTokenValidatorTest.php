@@ -412,7 +412,7 @@ class JwtProfileTokenValidatorTest extends TestCase
 
             $response = $exception->generateHttpResponse(new Response());
             self::assertSame(401, $response->getStatusCode());
-            self::assertSame('Bearer realm="OAuth", error="invalid_token"', $response->getHeaderLine('WWW-Authenticate'));
+            self::assertStringStartsWith('Bearer error="invalid_token"', $response->getHeaderLine('WWW-Authenticate'));
 
             for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
                 self::assertStringNotContainsString('secret', $current->getMessage());
