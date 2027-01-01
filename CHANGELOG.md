@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Issuer identification with the `iss` authorization response parameter, RFC 9207: `AbstractAuthorizeGrant::setIssuer()` (upstream PR #1531)
 - A PSR-20 clock can be injected into the grants with `AbstractGrant::setClock()` (upstream PR #1538)
 - `AccessTokenTrait::withJwtBuilder()` and `BearerTokenValidator::withValidatedRequest()` to add and read custom JWT claims (upstream PR #1328)
+- Authorization server metadata (RFC 8414): `AuthorizationServerMetadata`, which can be created from a configured `AuthorizationServer`
+- `AuthorizationServer::getEnabledGrantTypes()` and the optional `AuthorizationEndpointMetadataInterface` for grants that use the authorization endpoint
 
 ### Changed
 
