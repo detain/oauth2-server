@@ -21,6 +21,9 @@ Out of the box it supports the following grants:
 * Resource owner password credentials grant
 * Refresh grant
 * Device authorization grant
+* Token exchange grant (unreleased version of this fork)
+
+You can also write your own [custom grants](/authorization-server/custom-grants/).
 
 The following RFCs are implemented. See [Supported RFCs and PSRs](/supported-standards/) for what is covered and how to enable it.
 
@@ -33,17 +36,18 @@ The following RFCs are implemented. See [Supported RFCs and PSRs](/supported-sta
 The unreleased version of this fork adds:
 
 * [RFC7009 "OAuth 2.0 Token Revocation"](https://tools.ietf.org/html/rfc7009)
+* [RFC7523 "JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants"](https://tools.ietf.org/html/rfc7523), updated by [RFC10070](https://www.rfc-editor.org/rfc/rfc10070) (only client authentication)
 * [RFC7662 "OAuth 2.0 Token Introspection"](https://tools.ietf.org/html/rfc7662)
 * [RFC8414 "OAuth 2.0 Authorization Server Metadata"](https://tools.ietf.org/html/rfc8414)
+* [RFC8693 "OAuth 2.0 Token Exchange"](https://tools.ietf.org/html/rfc8693)
 * [RFC8707 "Resource Indicators for OAuth 2.0"](https://tools.ietf.org/html/rfc8707)
 * [RFC9068 "JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens"](https://tools.ietf.org/html/rfc9068)
+* [RFC9126 "OAuth 2.0 Pushed Authorization Requests"](https://tools.ietf.org/html/rfc9126)
 * [RFC9207 "OAuth 2.0 Authorization Server Issuer Identification"](https://tools.ietf.org/html/rfc9207)
+* [RFC9449 "OAuth 2.0 Demonstrating Proof of Possession (DPoP)"](https://tools.ietf.org/html/rfc9449)
+* [RFC9470 "OAuth 2.0 Step Up Authentication Challenge Protocol"](https://tools.ietf.org/html/rfc9470)
 * [RFC9700 "Best Current Practice for OAuth 2.0 Security"](https://www.rfc-editor.org/rfc/rfc9700) (authorization server measures, some of them opt-in)
 * [RFC9728 "OAuth 2.0 Protected Resource Metadata"](https://tools.ietf.org/html/rfc9728)
-
-<!--
-You can also easily make your own [custom grants]().
--->
 
 This library was created by Alex Bilbie. Find him on X at [@alexbilbie](https://x.com/alexbilbie).
 
