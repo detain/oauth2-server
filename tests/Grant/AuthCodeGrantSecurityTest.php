@@ -6,6 +6,7 @@ namespace LeagueTests\Grant;
 
 use Closure;
 use DateInterval;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\CryptKey;
@@ -29,9 +30,11 @@ use LeagueTests\Stubs\InMemoryRefreshTokenRepository;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Throwable;
 
 use function array_diff_key;
 use function array_flip;
@@ -135,7 +138,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             'Authorization code was issued without a code challenge',
             fn () => $this->redeem($grant, $this->createTokenRequest([], ['code_verifier' => null]))
         );
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
     }
 
     public function testPlainIsAcceptedByDefault(): void
@@ -243,7 +246,7 @@ class AuthCodeGrantSecurityTest extends TestCase
 
         $this->redeem($grant, $this->createTokenRequest(self::pkcePayload()));
 
-        self::assertSame(1, $repository->claims);
+        self::assertSame(['code-id'], $repository->claims);
         self::assertTrue($repository->isAuthCodeRevoked('code-id'));
         self::assertCount(1, $this->accessTokens);
         self::assertSame([], $this->reusedEvents);
@@ -260,7 +263,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             fn () => $this->redeemConcurrently($grant, $this->createTokenRequest(self::pkcePayload()))
         );
 
-        self::assertSame(2, $repository->claims);
+        self::assertSame(['code-id', 'code-id'], $repository->claims);
         self::assertCount(1, $this->accessTokens);
         self::assertCount(1, $refreshTokenRepository->persisted);
         self::assertCount(1, $this->reusedEvents);
@@ -292,7 +295,7 @@ class AuthCodeGrantSecurityTest extends TestCase
 
         $this->assertRejected(fn () => $this->redeem($grant, $this->createTokenRequest($payload, $parameters)));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $repository->revoked);
         self::assertSame([], $this->accessTokens);
         self::assertSame([], $this->reusedEvents);
@@ -345,7 +348,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             $this->createTokenRequest(self::pkcePayload(), ['client_secret' => 'wrong'])
         ));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
         self::assertSame([], $this->reusedEvents);
     }
 
@@ -359,7 +362,7 @@ class AuthCodeGrantSecurityTest extends TestCase
             $this->createTokenRequest(['scopes' => ['unknown']] + self::pkcePayload())
         ));
 
-        self::assertSame(0, $repository->claims);
+        self::assertSame([], $repository->claims);
     }
 
     public function testReplayReportsIdentifiers(): void
@@ -383,6 +386,39 @@ class AuthCodeGrantSecurityTest extends TestCase
         self::assertSame('code-id', $event->getAuthCodeId());
         self::assertSame('foo', $event->getClientId());
         self::assertSame('123', $event->getUserId());
+    }
+
+    /**
+     * The application has to learn that the tokens could not be revoked, whatever its listener throws.
+     *
+     * @param class-string<LogicException> $exceptionClass
+     */
+    #[DataProvider('listenerExceptionProvider')]
+    public function testExceptionOfReuseListenerIsNotReportedAsClientError(string $exceptionClass): void
+    {
+        $repository = new InMemoryAuthCodeRepository();
+        $repository->revoked[] = 'code-id';
+        $grant = $this->createGrant($repository);
+        $exception = new $exceptionClass('Could not revoke the tokens');
+        $grant->getListenerRegistry()->subscribeTo(
+            RequestEvent::AUTH_CODE_REUSED,
+            static fn () => throw $exception
+        );
+
+        try {
+            $this->redeem($grant, $this->createTokenRequest(self::pkcePayload()));
+        } catch (Throwable $caught) {
+        }
+
+        self::assertSame($exception, $caught ?? null);
+    }
+
+    /**
+     * @return array<array{class-string<LogicException>}>
+     */
+    public static function listenerExceptionProvider(): array
+    {
+        return [[LogicException::class], [InvalidArgumentException::class]];
     }
 
     public function testReplayWithoutPkceOrRedirectUriIsReported(): void

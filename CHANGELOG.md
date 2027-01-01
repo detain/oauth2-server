@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too
 - `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods
 - Optional `AuthCodeClaimRepositoryInterface`, `RefreshTokenClaimRepositoryInterface` and `DeviceCodeClaimRepositoryInterface`, which let a repository use up an authorization code, refresh token or device code atomically so that concurrent requests can't redeem it twice
-- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented in an otherwise valid request
+- `RequestEvent::AUTH_CODE_REUSED` and `RequestEvent::REFRESH_TOKEN_REUSED` events, emitted when a used authorization code or refresh token is presented by the client it was issued to, for a code also with the right redirect URI and code verifier
 - Support for RFC 8707 resource indicators in all grants. Requests with a `resource` parameter now require an access token entity that implements `ResourceRestrictedTokenInterface`; the parameter used to be ignored
 - `RequestAccessTokenResourcesEvent` to restrict, default or deny the requested resources
 - `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server
@@ -77,7 +77,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - The authorization code revocation check now runs after the client, redirect URI and PKCE checks, so an invalid request cannot use up a code (upstream PR #1536)
 - Confidential clients must authenticate on the device authorization endpoint (upstream PR #1525)
 - A refresh token with a malformed payload, such as an authorization code, returns `invalid_grant` instead of a `TypeError` (upstream PR #1526)
-- Repository exceptions are no longer reported as authorization code decryption errors (upstream PR #1533)
+- Exceptions of repositories and of listeners for a reused authorization code are no longer reported as a problem with the authorization code (upstream PR #1533)
 - Spaces at the start and end of `password` and `state` are preserved (upstream PR #1535)
 - PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope

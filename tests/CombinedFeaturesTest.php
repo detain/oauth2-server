@@ -151,18 +151,23 @@ class CombinedFeaturesTest extends TestCase
 
         $exception = $this->catchException(fn () => $this->requestToken($server, $exchange + $unknown));
         self::assertSame('invalid_target', $exception->getErrorType());
-        self::assertSame(0, $this->authCodes->claims);
+        self::assertClaims(0, $this->authCodes);
 
         $tokens = $this->requestToken($server, $exchange);
-        self::assertSame(1, $this->authCodes->claims);
+        self::assertClaims(1, $this->authCodes);
 
         $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token']];
         $exception = $this->catchException(fn () => $this->requestToken($server, $refresh + $unknown));
         self::assertSame('invalid_target', $exception->getErrorType());
-        self::assertSame(0, $this->refreshTokens->claims);
+        self::assertClaims(0, $this->refreshTokens);
 
         self::assertArrayHasKey('access_token', $this->requestToken($server, $refresh));
-        self::assertSame(1, $this->refreshTokens->claims);
+        self::assertClaims(1, $this->refreshTokens);
+    }
+
+    private static function assertClaims(int $expected, ClaimingAuthCodeRepository|ClaimingRefreshTokenRepository $repository): void
+    {
+        self::assertCount($expected, $repository->claims);
     }
 
     public function testRepeatedScopeIsLookedUpOnce(): void
@@ -197,7 +202,7 @@ class CombinedFeaturesTest extends TestCase
             $this->requestToken($this->createServer(), $this->codeExchange($code));
             self::fail('The resources were ignored');
         } catch (LogicException) {
-            self::assertSame(0, $this->authCodes->claims);
+            self::assertClaims(0, $this->authCodes);
         }
     }
 
