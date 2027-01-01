@@ -33,7 +33,7 @@ To roll back, if you have used DPoP, resource indicators or step-up authenticati
 - `setScopeIdentifiers(array $scopeIdentifiers): void`
 - `getScopeIdentifiers(): array`
 
-`RefreshTokenTrait` implements both. If your entity does not use the trait, you have to add them.
+`RefreshTokenTrait` implements both. If your entity does not use the trait, you have to add them. If it uses the trait and has a property `$scopeIdentifiers` of its own, PHP stops with a fatal error, unless the property is declared exactly as in the trait. Rename yours.
 
 Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. Previously the new refresh token had the scopes of the new access token. If you have a custom response type that builds its own refresh token payload, take `scopes` from `getScopeIdentifiers()` of the refresh token instead of from the access token.
 
@@ -120,7 +120,10 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 ### Custom Grants and Response Types
 
 - Every token request, and the completion of every authorization request, runs on a copy of the grant. If your own grant collects something in a property, such as a counter, it is lost after the request. Keep it in an object that the grant refers to.
-- `AbstractGrant` has more protected methods, such as `prepareAccessToken()`, `resolveResources()`, `getScopeIdentifiers()` and `now()`. `BearerTokenResponse` has `getTokenType()` and `getRefreshTokenBinding()`, among others. If your class already has a method with the name of one of them, rename yours.
+- `AbstractGrant` has more protected methods, such as `prepareAccessToken()`, `issueRefreshTokenWithScopes()`, `resolveResources()`, `getScopeIdentifiers()` and `now()`. `BearerTokenResponse` has `getTokenType()`, `getIssuedTokenType()` and `getRefreshTokenBinding()`, among others. If your class already has a method with the name of one of them, rename yours.
+- An override of `issueRefreshToken()` still works. If it creates the refresh token itself instead of calling the parent method, two things are different from the default:
+  - On a refresh with fewer scopes, the token gets its original scopes only after your method has returned. A repository that stores the scopes in `persistNewRefreshToken()` sees the fewer ones of the access token. The client still gets the right ones, because they are in the token.
+  - A [refresh token policy](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token) is not asked.
 - **If you override `completeAuthorizationRequest()` or build your own payload of authorization codes or refresh tokens**, it has to keep the resources and the authentication of the user, if the request has them. A `LogicException` is thrown otherwise. See [Custom grants](/authorization-server/custom-grants/#subclasses-of-the-existing-grants).
 
 ### Other Changes to Existing Behaviour

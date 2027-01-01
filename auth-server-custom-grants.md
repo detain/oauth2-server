@@ -113,7 +113,7 @@ An external token has to be verified too. The verifier in the example has to:
 * **Scopes.** Both calls are needed. `validateScopes()` checks the syntax and that the scopes exist, `finalizeScopes()` is where your scope repository decides whether this client and user may have them.
 * **Resources.** If you call `issueAccessToken()` and leave the resources out, the `resource` parameter is ignored and the client gets a token that works everywhere. If the grant issues refresh tokens, also call `setGrantedResources($responseType, $resources)`, or the restriction is lost on refresh.
 * **State.** Every token request runs on a copy of the grant, so that requests in one process can't mix. What you store in a property during a request is gone afterwards.
-* **Refresh tokens.** Call `setRefreshTokenRepository()` in the constructor, and then `issueRefreshToken($accessToken)`. It returns `null` if the client may not have one. Otherwise emit `RequestRefreshTokenEvent` with the name `RequestEvent::REFRESH_TOKEN_ISSUED`, and call `$responseType->setRefreshToken()`.
+* **Refresh tokens.** Call `setRefreshTokenRepository()` in the constructor, and then `issueRefreshToken($accessToken)`. If the refresh token should have other scopes than the access token, call `issueRefreshTokenWithScopes($accessToken, $scopeIdentifiers)` instead. Both return `null` if the client may not have one. Otherwise emit `RequestRefreshTokenEvent` with the name `RequestEvent::REFRESH_TOKEN_ISSUED`, and call `$responseType->setRefreshToken()`.
 * **Authorization endpoint.** Extend `AbstractAuthorizeGrant` if the grant needs it, and implement [`AuthorizationEndpointMetadataInterface`](/authorization-server/metadata/#what-is-derived-from-the-server).
 
 ## Subclasses of the existing grants

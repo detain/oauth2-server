@@ -217,7 +217,7 @@ The grant emits [`access_token.issued`](/authorization-server/events/) with a `L
 * If the entity lacks an interface that the approval needs, the client gets a `server_error` without details. The previous exception says what is missing.
 * `BearerTokenValidator` only checks the resources of a token if you call [`setResourceIdentifiers()`](/resource-server/securing-your-api/#accept-only-tokens-for-this-api). Without that, a token for the stock API works everywhere.
 * If you use a [listener for resources](/authorization-server/resource-indicators/), it is also called here, after the policy.
-* A custom response type has to implement `IssuedTokenTypeAwareInterface`. A subclass of `BearerTokenResponse` that builds its own response has to add `$this->issuedTokenType` as `issued_token_type`.
+* A custom response type has to implement `IssuedTokenTypeAwareInterface`. A subclass of `BearerTokenResponse` that builds its own response has to add `$this->getIssuedTokenType()` as `issued_token_type`, unless it is `null`.
 * If you extend the grant and override `issueAccessToken()` without calling the parent method, call `prepareAccessToken()` before you store the token. It sets the lifetime, the actor and the resources. Otherwise the client gets an error, but the token is stored without these limits.
 * Requests with a body of more than 256 KiB get the status 413.
 * Only access tokens can be requested. Any other `requested_token_type` is refused.
