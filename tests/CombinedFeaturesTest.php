@@ -46,6 +46,7 @@ use function rtrim;
 use function str_repeat;
 use function strtr;
 
+use const PHP_URL_FRAGMENT;
 use const PHP_URL_QUERY;
 
 /**
@@ -176,6 +177,88 @@ class CombinedFeaturesTest extends TestCase
         ));
 
         self::assertSame('Access token must be validated with JwtProfileTokenValidator', $exception->getHint());
+
+        // Nor does it skip the audience of such a token when it acts for a resource server
+        $validator->setResourceIdentifiers([self::API]);
+        $exception = $this->catchException(
+            fn () => $validator->validateBearerToken(new ServerRequest(), $tokens['access_token'])
+        );
+        self::assertSame('Access token must be validated with JwtProfileTokenValidator', $exception->getHint());
+    }
+
+    public function testValidateBearerTokenChecksTheResource(): void
+    {
+        $this->jwtProfile = false;
+        $server = $this->createServer();
+        $tokens = $this->requestToken(
+            $server,
+            $this->codeExchange($this->authorize($server)) + ['resource' => self::API]
+        );
+
+        $validator = new BearerTokenValidator($this->accessTokens);
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/Stubs/public.key'));
+
+        $validator->setResourceIdentifiers([self::API]);
+        self::assertSame(
+            [self::API],
+            $validator->validateBearerToken(new ServerRequest(), $tokens['access_token'])['resource']
+        );
+
+        $validator->setResourceIdentifiers([self::OTHER_API]);
+        $exception = $this->catchException(
+            fn () => $validator->validateBearerToken(new ServerRequest(), $tokens['access_token'])
+        );
+        self::assertSame('Access token is not intended for this resource server', $exception->getHint());
+    }
+
+    public function testResourceServerMayIntrospectTokensForIt(): void
+    {
+        foreach ([true, false] as $this->jwtProfile) {
+            $server = $this->createServer();
+            $tokens = $this->requestToken(
+                $server,
+                $this->codeExchange($this->authorize($server)) + ['resource' => self::API]
+            );
+
+            foreach ([self::API => true, self::OTHER_API => false] as $resourceServer => $active) {
+                $client = new ClientEntity();
+                $client->setIdentifier($resourceServer);
+                $client->setConfidential();
+                $clients = $this->createMock(ClientRepositoryInterface::class);
+                $clients->method('getClientEntity')->willReturn($client);
+                $clients->method('validateClient')->willReturn(true);
+
+                $response = $this->createTokenServer($clients)->respondToTokenIntrospectionRequest(
+                    $this->tokenRequest(['token' => $tokens['access_token'], 'client_id' => $resourceServer]),
+                    new Response()
+                );
+
+                self::assertSame($active, json_decode((string) $response->getBody(), true)['active']);
+            }
+        }
+    }
+
+    public function testImplicitGrantErrorStaysInTheFragment(): void
+    {
+        $server = $this->createServer();
+        $grant = new ImplicitGrant(new DateInterval('PT1H'));
+        $grant->setIssuer(self::ISSUER);
+        $server->enableGrantType($grant);
+
+        $authRequest = $server->validateAuthorizationRequest((new ServerRequest())->withQueryParams([
+            'response_type' => 'token',
+            'client_id'     => 'client',
+            'redirect_uri'  => self::REDIRECT_URI,
+        ]));
+        $authRequest->setUser(new UserEntity());
+
+        $location = $this->catchException(
+            fn () => $server->completeAuthorizationRequest($authRequest, new Response())
+        )->generateHttpResponse(new Response())->getHeaderLine('Location');
+
+        parse_str((string) parse_url($location, PHP_URL_FRAGMENT), $parameters);
+        self::assertSame(self::ISSUER, $parameters['iss'] ?? null);
+        self::assertSame('access_denied', $parameters['error'] ?? null);
     }
 
     public function testIntrospectAndRevokeJwtProfileTokens(): void
@@ -229,13 +312,7 @@ class CombinedFeaturesTest extends TestCase
             $this->codeExchange($this->authorize($server)) + ['resource' => self::API]
         );
 
-        $tokenServer = new TokenServer(
-            $this->clients,
-            $this->accessTokens,
-            $this->refreshTokens,
-            'file://' . __DIR__ . '/Stubs/public.key',
-            $this->encryptionKey
-        );
+        $tokenServer = $this->createTokenServer($this->clients);
         $request = $this->tokenRequest(['token' => $tokens['access_token']]);
 
         $introspect = static fn (): array => (array) json_decode(
@@ -254,6 +331,17 @@ class CombinedFeaturesTest extends TestCase
 
         self::assertSame([$response['jti']], $this->revokedAccessTokens);
         self::assertSame(['active' => false], $introspect());
+    }
+
+    private function createTokenServer(ClientRepositoryInterface $clients): TokenServer
+    {
+        return new TokenServer(
+            $clients,
+            $this->accessTokens,
+            $this->refreshTokens,
+            'file://' . __DIR__ . '/Stubs/public.key',
+            $this->encryptionKey
+        );
     }
 
     private function createServer(): AuthorizationServer
@@ -363,7 +451,7 @@ class CombinedFeaturesTest extends TestCase
     /**
      * @param array<string, string> $body
      *
-     * @return array<string, string>
+     * @return array<string, non-empty-string>
      */
     private function requestToken(AuthorizationServer $server, array $body): array
     {

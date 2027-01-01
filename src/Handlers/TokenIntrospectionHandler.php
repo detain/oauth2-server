@@ -105,7 +105,12 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
     {
         return $this->isIssuedTo($client, $tokenData)
             || ($tokenType === 'access_token'
-                && in_array($client->getIdentifier(), (array) ($tokenData['aud'] ?? []), true));
+                && in_array(
+                    $client->getIdentifier(),
+                    // The RFC 8707 resources of a token in the default format are not in "aud"
+                    [...(array) ($tokenData['aud'] ?? []), ...(array) ($tokenData['resource'] ?? [])],
+                    true
+                ));
     }
 
     /**

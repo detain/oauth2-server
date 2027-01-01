@@ -128,7 +128,8 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
         }
 
         return $this->filterParams([
-            'scope' => $tokenData['scope'] ?? implode(' ', $tokenData['scopes'] ?? []),
+            // Custom access tokens may have the scopes as a string already
+            'scope' => $tokenData['scope'] ?? implode(' ', (array) ($tokenData['scopes'] ?? [])),
             'client_id' => $clientId,
             'username' => $tokenData['username'] ?? null,
             'token_type' => 'Bearer',

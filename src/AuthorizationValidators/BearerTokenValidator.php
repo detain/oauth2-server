@@ -20,6 +20,7 @@ use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Exception;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
+use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
@@ -32,6 +33,7 @@ use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 use SensitiveParameter;
+use TypeError;
 
 use function date_default_timezone_get;
 use function in_array;
@@ -141,7 +143,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         try {
             // Attempt to parse the JWT
             $token = $this->jwtConfiguration->parser()->parse($jwt);
-        } catch (Exception $exception) {
+        } catch (Exception | TypeError $exception) {
+            // lcobucci/jwt 5.6.0 raises a TypeError for a date claim that is not a scalar
             throw OAuthServerException::accessDenied($exception->getMessage(), null, $exception);
         }
 
@@ -168,19 +171,12 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         #[SensitiveParameter]
         string $token
     ): array {
-        $claims = $this->parseVerifiedToken($token)->claims();
-        $tokenId = $claims->get('jti');
-
-        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token
-        if (!is_string($tokenId)) {
-            throw OAuthServerException::accessDenied('Access token has no identifier');
-        }
-
-        if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
-            throw OAuthServerException::accessDenied('Access token has been revoked');
-        }
-
-        return $claims->all();
+        // The authorization server looks up its own RFC 9068 tokens here, whose audience is not its concern. A
+        // resource server has to check it, which takes JwtProfileTokenValidator.
+        return $this->getValidatedClaims(
+            $this->parseVerifiedToken($token),
+            allowJwtProfile: $this->resourceIdentifiers === []
+        )->all();
     }
 
     /**
@@ -202,24 +198,7 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         $token = $this->parseVerifiedToken($jwt);
 
         // The audience of an RFC 9068 token is a resource server, which would be reported as the client here
-        $type = $token->headers()->get('typ');
-
-        if (is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)) {
-            throw OAuthServerException::accessDenied('Access token must be validated with JwtProfileTokenValidator');
-        }
-
-        $claims = $token->claims();
-
-        // Check if token has been revoked
-        if ($this->accessTokenRepository->isAccessTokenRevoked($claims->get('jti'))) {
-            throw OAuthServerException::accessDenied('Access token has been revoked');
-        }
-
-        $resources = (array) $claims->get('resource', []);
-
-        if ($this->resourceIdentifiers !== [] && !$this->isBoundToThisServer($resources)) {
-            throw OAuthServerException::accessDenied('Access token is not intended for this resource server');
-        }
+        $claims = $this->getValidatedClaims($token, allowJwtProfile: false);
 
         // Return the request with additional attributes
         $request = $request
@@ -230,10 +209,46 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
 
         // RFC 8707: Attach resource indicators if present
         if ($claims->has('resource')) {
-            $request = $request->withAttribute('oauth_resource_indicators', $resources);
+            $request = $request->withAttribute('oauth_resource_indicators', (array) $claims->get('resource'));
         }
 
         return $this->withValidatedRequest($request, $token);
+    }
+
+    /**
+     * Check that the JWT is an access token that is not revoked, and is meant for this resource server.
+     *
+     * @throws OAuthServerException
+     */
+    private function getValidatedClaims(UnencryptedToken $token, bool $allowJwtProfile): DataSet
+    {
+        $claims = $token->claims();
+        $tokenId = $claims->get('jti');
+        $type = $token->headers()->get('typ');
+        $isJwtProfile = is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true);
+
+        if ($isJwtProfile && !$allowJwtProfile) {
+            throw OAuthServerException::accessDenied('Access token must be validated with JwtProfileTokenValidator');
+        }
+
+        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token. Access tokens in the default
+        // format always have the "scopes" claim, even if it is empty.
+        if (!is_string($tokenId) || (!$isJwtProfile && !$claims->has('scopes'))) {
+            throw OAuthServerException::accessDenied('The token is not an access token');
+        }
+
+        if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
+            throw OAuthServerException::accessDenied('Access token has been revoked');
+        }
+
+        if (
+            $this->resourceIdentifiers !== []
+            && !$this->isBoundToThisServer((array) $claims->get('resource', []))
+        ) {
+            throw OAuthServerException::accessDenied('Access token is not intended for this resource server');
+        }
+
+        return $claims;
     }
 
     /**

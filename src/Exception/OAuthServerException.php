@@ -398,7 +398,8 @@ class OAuthServerException extends Exception
         $payload = $this->getPayload();
 
         if ($this->redirectUri !== null) {
-            if ($useFragment === true) {
+            // Responses of the implicit grant already have a fragment, whatever the caller says
+            if ($useFragment === true || str_contains($this->redirectUri, '#')) {
                 $this->redirectUri .= (str_contains($this->redirectUri, '#') === false) ? '#' : '&';
             } else {
                 $this->redirectUri .= (str_contains($this->redirectUri, '?') === false) ? '?' : '&';

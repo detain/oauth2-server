@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
 - `BearerTokenValidator` rejects RFC 9068 access tokens, whose audience it would report as the client. Use `JwtProfileTokenValidator` for them
+- `BearerTokenValidator` rejects JWTs without a `jti` or `scopes` claim, such as ID tokens signed with the same key
+- Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
+- Require `lcobucci/jwt` 5.6.3, because 5.6.0 raises a `TypeError` for malformed tokens
 
 ## [9.5.0] - 2026-11-20
 
