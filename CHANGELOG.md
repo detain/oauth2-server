@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Support for pushed authorization requests (RFC 9126), enabled with `AuthorizationServer::enablePushedAuthorizationRequests()` and announced with `AuthorizationServerMetadata::setPushedAuthorizationRequestEndpoint()`
 - `AuthorizationServer::requirePushedAuthorizationRequests()` and `PushedAuthorizationRequestClientInterface` to refuse authorization requests that were not pushed, for all clients or per client
 - `OAuthServerException::invalidRequestUri()` and `OAuthServerException::unsupportedResponseType()`
+- Token exchange (RFC 8693) with the `TokenExchangeGrant`. The application decides with a `TokenExchangePolicyInterface` which tokens can be exchanged
+- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged
+- Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
 
 ### Changed
 

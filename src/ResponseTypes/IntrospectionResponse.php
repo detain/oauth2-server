@@ -141,6 +141,9 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
             'aud' => $audience,
             'iss' => $tokenData['iss'] ?? null,
             'jti' => $tokenData['jti'] ?? null,
+            // RFC 8693, sections 4.1 and 4.4
+            'act' => $tokenData['act'] ?? null,
+            'may_act' => $tokenData['may_act'] ?? null,
             // RFC 9470, section 6.2
             ...AuthenticationContext::fromClaims($tokenData)?->toClaims() ?? [],
         ]);

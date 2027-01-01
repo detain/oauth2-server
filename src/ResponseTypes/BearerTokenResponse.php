@@ -28,12 +28,22 @@ use function implode;
 use function json_encode;
 use function time;
 
-class BearerTokenResponse extends AbstractResponseType implements GrantedResourcesAwareInterface
+class BearerTokenResponse extends AbstractResponseType implements GrantedResourcesAwareInterface, IssuedTokenTypeAwareInterface
 {
     /**
      * @var list<non-empty-string>|null
      */
     private ?array $grantedResources = null;
+
+    private ?string $issuedTokenType = null;
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setIssuedTokenType(string $issuedTokenType): void
+    {
+        $this->issuedTokenType = $issuedTokenType;
+    }
 
     /**
      * {@inheritdoc}
@@ -77,6 +87,10 @@ class BearerTokenResponse extends AbstractResponseType implements GrantedResourc
             }
 
             $responseParams['refresh_token'] = $this->encrypt($refreshTokenPayload);
+        }
+
+        if ($this->issuedTokenType !== null) {
+            $responseParams['issued_token_type'] = $this->issuedTokenType;
         }
 
         $responseParams = json_encode(array_merge(

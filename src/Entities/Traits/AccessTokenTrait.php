@@ -21,6 +21,7 @@ use Lcobucci\JWT\Token;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use RuntimeException;
@@ -102,6 +103,11 @@ trait AccessTokenTrait
             foreach ($this->getAuthenticationContext()?->toClaims() ?? [] as $name => $value) {
                 $builder = $builder->withClaim($name, $value);
             }
+        }
+
+        // RFC 8693, section 4.1
+        if ($this instanceof DelegatedTokenInterface && $this->getActor() !== null) {
+            $builder = $builder->withClaim('act', $this->getActor()->toClaim());
         }
 
         return $this->withJwtBuilder($builder)

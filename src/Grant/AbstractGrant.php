@@ -657,6 +657,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
+        $this->prepareAccessToken($accessToken);
 
         if ($this->accessTokenResources !== []) {
             $this->requireResourceSupport($accessToken)->setResources($this->accessTokenResources);
@@ -735,6 +736,15 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
             'The access token entity must implement ' . AuthenticationContextAwareInterface::class
             . ' to support RFC 9470 step up authentication.'
         );
+    }
+
+    /**
+     * Change a new access token before it is persisted. Does nothing by default.
+     *
+     * @throws OAuthServerException
+     */
+    protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
+    {
     }
 
     /**

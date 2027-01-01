@@ -149,7 +149,10 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
             $request = $request->withAttribute('oauth_' . $name, $value);
         }
 
-        return $request;
+        // The party that acts for the user (RFC 8693, section 4.1). Nested actors must not be used for access control.
+        return $token->claims()->has('act')
+            ? $request->withAttribute('oauth_actor', $token->claims()->get('act'))
+            : $request->withoutAttribute('oauth_actor');
     }
 
     /**

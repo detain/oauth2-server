@@ -22,6 +22,7 @@ use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
@@ -154,9 +155,14 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim($name, $value);
         }
 
+        // RFC 8693, section 4.1
+        if ($this instanceof DelegatedTokenInterface && $this->getActor() !== null) {
+            $builder = $builder->withClaim('act', $this->getActor()->toClaim());
+        }
+
         foreach ($this->getExtraClaims() as $name => $value) {
             // The application may set "acr" and "auth_time" itself, but not replace what was carried over from the login
-            if (in_array($name, [...RegisteredClaims::ALL, 'client_id', 'scope', ...array_keys($authenticationClaims)], true)) {
+            if (in_array($name, [...RegisteredClaims::ALL, 'act', 'client_id', 'scope', ...array_keys($authenticationClaims)], true)) {
                 throw new LogicException(sprintf('The "%s" claim cannot be set as an extra claim', $name));
             }
 

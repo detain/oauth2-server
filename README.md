@@ -17,6 +17,7 @@ Out of the box it supports the following grants:
 - Implicit grant
 - Refresh grant
 - Resource owner password credentials grant
+- Token exchange grant
 
 The following RFCs are implemented:
 
@@ -28,6 +29,7 @@ The following RFCs are implemented:
 - [RFC7662 "OAuth 2.0 Token Introspection"](https://tools.ietf.org/html/rfc7662)
 - [RFC8414 "OAuth 2.0 Authorization Server Metadata"](https://tools.ietf.org/html/rfc8414)
 - [RFC8628 "OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628)
+- [RFC8693 "OAuth 2.0 Token Exchange"](https://tools.ietf.org/html/rfc8693)
 - [RFC8707 "Resource Indicators for OAuth 2.0"](https://tools.ietf.org/html/rfc8707)
 - [RFC9068 "JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens"](https://tools.ietf.org/html/rfc9068) (opt-in)
 - [RFC9126 "OAuth 2.0 Pushed Authorization Requests"](https://tools.ietf.org/html/rfc9126)

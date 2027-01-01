@@ -200,6 +200,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
 
         // The audience of an RFC 9068 token is a resource server, which would be reported as the client here
         $claims = $this->getValidatedClaims($token, allowJwtProfile: false);
+        // The party that acts for the user (RFC 8693, section 4.1). Nested actors must not be used for access control.
+        $request = $claims->has('act')
+            ? $request->withAttribute('oauth_actor', $claims->get('act'))
+            : $request->withoutAttribute('oauth_actor');
 
         // Return the request with additional attributes
         $request = $request
