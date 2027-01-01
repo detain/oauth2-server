@@ -21,6 +21,7 @@ use LeagueTests\Stubs\Terminal;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ServerRequestInterface;
 use ReflectionClass;
 
 use function array_diff_key;
@@ -67,6 +68,62 @@ class BearerTokenValidatorTest extends TestCase
         self::assertSame('client-id', $validRequest->getAttribute('oauth_client_id'));
         self::assertSame('user-id', $validRequest->getAttribute('oauth_user_id'));
         self::assertSame([], $validRequest->getAttribute('oauth_scopes'));
+    }
+
+    /**
+     * @param non-empty-string|null $type
+     */
+    private function validateTokenOfType(?string $type): ServerRequestInterface
+    {
+        $validator = new BearerTokenValidator(self::createStub(AccessTokenRepositoryInterface::class));
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $key = InMemory::file(__DIR__ . '/../Stubs/private.key');
+        $token = Configuration::forAsymmetricSigner(new Sha256(), $key, $key)->builder()
+            ->withHeader('typ', $type)
+            ->permittedFor('https://other.example.com/')
+            ->identifiedBy('token-id')
+            ->relatedTo('user-id')
+            ->withClaim('client_id', 'client-id')
+            ->withClaim('scopes', [])
+            ->getToken(new Sha256(), $key);
+
+        return $validator->validateAuthorization(
+            (new ServerRequest())
+                ->withHeader('authorization', 'Bearer ' . $token->toString())
+                ->withAttribute('oauth_audience', ['stale'])
+        );
+    }
+
+    /**
+     * Its audience may be another resource server, which this validator does not check.
+     */
+    #[TestWith(['at+jwt'])]
+    #[TestWith(['AT+JWT'])]
+    #[TestWith(['application/at+jwt'])]
+    public function testRejectsJwtProfileToken(string $type): void
+    {
+        self::assertNotSame('', $type);
+
+        try {
+            $this->validateTokenOfType($type);
+            self::fail('The token was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('access_denied', $exception->getErrorType());
+            self::assertSame('Access token must be validated with JwtProfileTokenValidator', $exception->getHint());
+        }
+    }
+
+    #[TestWith(['JWT'])]
+    #[TestWith([null])]
+    public function testRemovesTheAudienceOfAnotherToken(?string $type): void
+    {
+        self::assertNotSame('', $type);
+
+        $request = $this->validateTokenOfType($type);
+
+        self::assertSame('token-id', $request->getAttribute('oauth_access_token_id'));
+        self::assertArrayNotHasKey('oauth_audience', $request->getAttributes());
     }
 
     /** @return iterable<string, array{bool}> */

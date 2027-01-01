@@ -104,6 +104,9 @@ class RefreshTokenGrant extends AbstractGrant
 
         $this->assertTokenCanBeIssued($client, $scopes, $userId);
 
+        // Find out now if the access token cannot be issued, or the client would lose its old tokens
+        $newAccessToken = $this->createCheckedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources, $authenticationContext);
+
         // Use up the old refresh token, if the repository can do that atomically
         if (
             $this->revokeRefreshTokens
@@ -124,7 +127,7 @@ class RefreshTokenGrant extends AbstractGrant
         // Issue and persist new access token
         $accessToken = $this->issueWithAuthenticationContext(
             $authenticationContext,
-            fn () => $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources)
+            fn () => $this->issueNewAccessToken($newAccessToken, $accessTokenTTL, $client, $userId, $scopes, $resources)
         );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);

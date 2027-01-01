@@ -183,6 +183,14 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         }
 
         $this->assertTokenCanBeIssued($client, $scopes, $authCodePayload->user_id);
+        $newAccessToken = $this->createCheckedAccessToken(
+            $accessTokenTTL,
+            $client,
+            $authCodePayload->user_id,
+            $scopes,
+            $resources,
+            $authenticationContext
+        );
 
         // The whole request is known to be valid now, so the code can be used up
         $this->claimAuthCode($authCodePayload, $client, $request);
@@ -190,7 +198,14 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         // Issue and persist new access token
         $accessToken = $this->issueWithAuthenticationContext(
             $authenticationContext,
-            fn () => $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $authCodePayload->user_id, $scopes, $resources)
+            fn () => $this->issueNewAccessToken(
+                $newAccessToken,
+                $accessTokenTTL,
+                $client,
+                $authCodePayload->user_id,
+                $scopes,
+                $resources
+            )
         );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);

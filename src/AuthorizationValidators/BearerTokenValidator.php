@@ -208,7 +208,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
             ->withAttribute('oauth_client_id', $claims->get('aud')[0])
             ->withAttribute('oauth_user_id', $claims->get('sub'))
-            ->withAttribute('oauth_scopes', $claims->get('scopes'));
+            ->withAttribute('oauth_scopes', $claims->get('scopes'))
+            // Others set these. Never keep the values of another token
+            ->withoutAttribute('oauth_audience')
+            ->withoutAttribute('oauth_dpop_jkt');
 
         // RFC 8707: Attach resource indicators if present, and never keep those of something else
         $request = $claims->has('resource')

@@ -30,6 +30,7 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
+use League\OAuth2\Server\Entities\SelfCheckingAccessTokenInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
 use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
@@ -116,6 +117,13 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     protected bool $revokeRefreshTokens = true;
 
     protected ?ClockInterface $clock = null;
+
+    /**
+     * The next access token, and the client, user and scopes it was created for. See {@see issueNewAccessToken()}
+     *
+     * @var array{AccessTokenEntityInterface, array{ClientEntityInterface, string|null, ScopeEntityInterface[]}}|null
+     */
+    private ?array $newAccessToken = null;
 
     /**
      * The context for the access token that is being issued, see {@see issueWithAuthenticationContext()}
@@ -695,6 +703,96 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     }
 
     /**
+     * Create the next access token before anything is used up or revoked for it.
+     * If it implements {@see SelfCheckingAccessTokenInterface}, this fails when
+     * it cannot be issued. Pass it to {@see issueNewAccessToken()}.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     * @throws LogicException If the access token cannot be issued
+     */
+    protected function createCheckedAccessToken(
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes,
+        array $resources = [],
+        ?AuthenticationContext $authenticationContext = null
+    ): AccessTokenEntityInterface {
+        $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+
+        if ($accessToken instanceof SelfCheckingAccessTokenInterface) {
+            // A copy, because prepareAccessToken() will change the token when it is issued
+            $copy = clone $accessToken;
+            $this->configureAccessToken($copy, $accessTokenTTL, $client, $resources, $authenticationContext);
+            $copy->setIdentifier($this->generateUniqueIdentifier());
+            $copy->assertCanBeIssued();
+        }
+
+        return $accessToken;
+    }
+
+    /**
+     * Set everything but the identifier on a new access token.
+     *
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     * @throws LogicException When the access token entity does not support something that it needs
+     */
+    private function configureAccessToken(
+        AccessTokenEntityInterface $accessToken,
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        array $resources,
+        ?AuthenticationContext $authenticationContext
+    ): void {
+        $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
+        $accessToken->setPrivateKey($this->privateKey);
+        $this->bindAccessToken($accessToken, $client);
+        $this->prepareAccessToken($accessToken);
+
+        if ($resources !== []) {
+            $this->requireResourceSupport($accessToken)->setResources($resources);
+        }
+
+        if ($authenticationContext !== null) {
+            $this->requireAuthenticationContextSupport($accessToken)->setAuthenticationContext($authenticationContext);
+        }
+    }
+
+    /**
+     * Issue an access token that was created with {@see createCheckedAccessToken()}
+     * for the same client, user and scopes.
+     *
+     * issueAccessToken() may be overridden, so it cannot get another parameter.
+     *
+     * @param ScopeEntityInterface[] $scopes
+     * @param list<non-empty-string> $resources
+     *
+     * @throws OAuthServerException
+     * @throws UniqueTokenIdentifierConstraintViolationException
+     */
+    protected function issueNewAccessToken(
+        AccessTokenEntityInterface $newAccessToken,
+        DateInterval $accessTokenTTL,
+        ClientEntityInterface $client,
+        string|null $userIdentifier,
+        array $scopes,
+        array $resources = []
+    ): AccessTokenEntityInterface {
+        $this->newAccessToken = [$newAccessToken, [$client, $userIdentifier, $scopes]];
+
+        try {
+            return $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes, $resources);
+        } finally {
+            $this->newAccessToken = null;
+        }
+    }
+
+    /**
      * Issue an access token.
      *
      * @param ScopeEntityInterface[] $scopes
@@ -710,26 +808,25 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     ): AccessTokenEntityInterface {
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
-        // Read this before the repository is called, which may let another request run if the grant is shared
+        // Read this before the application is called, which may let another request run if the grant is shared
         $resources = $this->accessTokenResources;
+        [$accessToken, $createdFor] = $this->newAccessToken ?? [null, null];
+        $this->newAccessToken = null;
 
-        $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
-        $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
-        $accessToken->setPrivateKey($this->privateKey);
-        $this->bindAccessToken($accessToken, $client);
-        $this->prepareAccessToken($accessToken);
-
-        if ($resources !== []) {
-            $this->requireResourceSupport($accessToken)->setResources($resources);
+        // An override may have changed the arguments
+        if ($accessToken === null || $createdFor !== [$client, $userIdentifier, $scopes]) {
+            $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         }
 
-        if ($this->issuedAuthenticationContext !== null) {
-            $this->requireAuthenticationContextSupport($accessToken)
-                ->setAuthenticationContext($this->issuedAuthenticationContext);
-        }
+        $this->configureAccessToken($accessToken, $accessTokenTTL, $client, $resources, $this->issuedAuthenticationContext);
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());
+
+            if ($accessToken instanceof SelfCheckingAccessTokenInterface) {
+                $accessToken->assertCanBeIssued();
+            }
+
             try {
                 $this->accessTokenRepository->persistNewAccessToken($accessToken);
 

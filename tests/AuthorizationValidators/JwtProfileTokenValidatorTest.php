@@ -81,6 +81,13 @@ class JwtProfileTokenValidatorTest extends TestCase
         self::assertSame([], $this->validate($this->sign($this->claims(['scope' => ''])))->getAttribute('oauth_scopes'));
     }
 
+    public function testAdditionalSpacesInTheScopeAreIgnored(): void
+    {
+        $request = $this->validate($this->sign($this->claims(['scope' => ' read  write '])));
+
+        self::assertSame(['read', 'write'], $request->getAttribute('oauth_scopes'));
+    }
+
     public function testBearerSchemeIsCaseInsensitive(): void
     {
         $request = (new ServerRequest())->withHeader('authorization', 'bEaReR ' . $this->sign($this->claims()));
@@ -362,6 +369,14 @@ class JwtProfileTokenValidatorTest extends TestCase
                 self::assertSame($message, $exception->getMessage());
             }
         }
+    }
+
+    public function testRejectsNegativeRelativeLeeway(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('The leeway cannot be negative');
+
+        $this->createValidator(DateInterval::createFromDateString('-30 seconds'));
     }
 
     public function testRejectsEmptyPublicKey(): void

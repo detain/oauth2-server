@@ -123,7 +123,9 @@ final class DPoPTokenValidator implements AuthorizationValidatorInterface
 
         $binding->assertChecked();
 
-        return $validatedRequest->withoutAttribute(DPoPTokenBinding::class);
+        return $validatedRequest
+            ->withoutAttribute(DPoPTokenBinding::class)
+            ->withoutAttribute('oauth_dpop_jkt');
     }
 
     /**

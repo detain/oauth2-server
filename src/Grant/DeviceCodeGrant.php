@@ -183,6 +183,13 @@ class DeviceCodeGrant extends AbstractGrant
         $this->setGrantedResources($responseType, $resources === [] ? $requestedResources : $resources);
 
         $this->assertTokenCanBeIssued($client, $finalizedScopes, $deviceCodeEntity->getUserIdentifier());
+        $newAccessToken = $this->createCheckedAccessToken(
+            $accessTokenTTL,
+            $client,
+            $deviceCodeEntity->getUserIdentifier(),
+            $finalizedScopes,
+            $resources
+        );
 
         // The whole request is known to be valid now, so the code can be used up
         if (
@@ -193,7 +200,14 @@ class DeviceCodeGrant extends AbstractGrant
         }
 
         // Issue and persist new access token
-        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $resources);
+        $accessToken = $this->issueNewAccessToken(
+            $newAccessToken,
+            $accessTokenTTL,
+            $client,
+            $deviceCodeEntity->getUserIdentifier(),
+            $finalizedScopes,
+            $resources
+        );
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 

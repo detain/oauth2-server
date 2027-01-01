@@ -13,9 +13,11 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\Entities\Traits;
 
 use DateTimeImmutable;
+use Lcobucci\JWT\Builder;
+use Lcobucci\JWT\Encoding\CannotEncodeContent;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
 use Lcobucci\JWT\Encoding\JoseEncoder;
-use Lcobucci\JWT\Token\Builder;
+use Lcobucci\JWT\Token\Builder as TokenBuilder;
 use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
@@ -42,8 +44,12 @@ use function sprintf;
  * Access Tokens). Use it INSTEAD of AccessTokenTrait, and set the issuer and
  * the default audience in AccessTokenRepositoryInterface::getNewToken().
  *
+ * The entity should implement SelfCheckingAccessTokenInterface, whose method is
+ * in this trait. Then a missing issuer or audience, or a value that is not
+ * allowed, is noticed before old tokens are revoked and new ones stored.
+ *
  * Resource servers must validate these tokens with JwtProfileTokenValidator.
- * BearerTokenValidator rejects them, because its "aud" claim is the client ID.
+ * BearerTokenValidator rejects them, because it does not check the audience.
  */
 trait JwtProfileAccessTokenTrait
 {
@@ -103,6 +109,9 @@ trait JwtProfileAccessTokenTrait
      * ResourceRestrictedTokenInterface and the token is bound to any, and the
      * default audience otherwise (RFC 9068, section 3).
      *
+     * Override this method to derive the audience from the client and the
+     * scopes. The request is not known here.
+     *
      * @return string[]
      */
     public function getAudience(): array
@@ -113,20 +122,42 @@ trait JwtProfileAccessTokenTrait
     }
 
     /**
+     * Check everything that toString() needs.
+     *
+     * @throws LogicException If the issuer or the audience is not configured, or a claim is not allowed
+     */
+    public function assertCanBeIssued(): void
+    {
+        JwtKey::forSigning($this->privateKey);
+        $this->createBuilder();
+
+        try {
+            (new JoseEncoder())->jsonEncode($this->getExtraClaims());
+        } catch (CannotEncodeContent $exception) {
+            throw new LogicException('An extra claim cannot be encoded as JSON', previous: $exception);
+        }
+    }
+
+    /**
      * Generate a string representation from the access token
      *
      * @throws LogicException If the issuer or the audience is not configured, or a claim is not allowed
      */
     public function toString(): string
     {
+        $signingKey = JwtKey::forSigning($this->privateKey);
+
+        return $this->createBuilder()->getToken($signingKey->signer, $signingKey->key)->toString();
+    }
+
+    private function createBuilder(): Builder
+    {
         if ($this->issuer === null || $this->issuer === '') {
             throw new LogicException('An issuer must be set to issue an RFC 9068 access token');
         }
 
-        $signingKey = JwtKey::forSigning($this->privateKey);
-
         // Dates as whole seconds, the form of NumericDate every JWT library reads
-        $builder = Builder::new(new JoseEncoder(), ChainedFormatter::withUnixTimestampDates())
+        $builder = TokenBuilder::new(new JoseEncoder(), ChainedFormatter::withUnixTimestampDates())
             ->withHeader('typ', 'at+jwt')
             ->issuedBy($this->issuer)
             ->permittedFor(...$this->getValidatedAudience())
@@ -184,7 +215,7 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim($name, $value);
         }
 
-        return $builder->getToken($signingKey->signer, $signingKey->key)->toString();
+        return $builder;
     }
 
     abstract public function getClient(): ClientEntityInterface;
@@ -226,7 +257,8 @@ trait JwtProfileAccessTokenTrait
      * Get additional claims, such as "auth_time", "acr", "amr" or "roles"
      * (RFC 9068, sections 2.2.1 to 2.2.3). Clients can read them.
      *
-     * The registered JWT claims, "client_id" and "scope" are refused.
+     * The registered JWT claims, "client_id" and "scope" are refused. This may
+     * be called more than once for a token.
      *
      * @return array<non-empty-string, mixed>
      */
