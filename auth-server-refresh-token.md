@@ -23,11 +23,11 @@ The client sends a POST request with following body parameters to the authorizat
 
 The authorization server will respond with a JSON object containing the following properties:
 
-* `token_type` with the value `Bearer`
+* `token_type` with the value `Bearer`, or `DPoP` if the token is bound to a [key of the client](/authorization-server/dpop/)
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a new JWT signed with the authorization server's private key
 * `scope` a space-delimited list of the scopes of the access token. It can differ from the requested scopes, and is left out if the token has none
-* `refresh_token` an encrypted payload that can be used to refresh the access token when it expires
+* `refresh_token` an encrypted payload that can be used to refresh the access token when it expires. It is left out if [your policy](#who-gets-a-refresh-token) says no
 
 ### Scopes
 
@@ -38,6 +38,38 @@ Requesting fewer scopes only affects the new access token. The new refresh token
 The old refresh token and its access token are revoked when the client gets new ones. A refresh token that is used again is refused with `invalid_grant`. See [Security hardening](/security-hardening/#atomic-single-use) for how to enforce this for requests at the same moment too, and how to react when a used token is presented again.
 
 You can turn this off with `$server->revokeRefreshTokens(false)`, before you enable the grants. The old refresh token then remains valid, which is not recommended.
+
+### Who gets a refresh token
+
+By default every client that may use the `refresh_token` grant gets a refresh token. To decide that per token, implement `RefreshTokenPolicyInterface` on your refresh token repository. This one only issues a refresh token if the user approved the scope `offline_access`:
+
+~~~ php
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
+
+class RefreshTokenRepository implements RefreshTokenRepositoryInterface, RefreshTokenPolicyInterface
+{
+    public function shouldIssueRefreshToken(
+        AccessTokenEntityInterface $accessToken,
+        array $scopeIdentifiers,
+        string $grantType
+    ): bool {
+        return in_array('offline_access', $scopeIdentifiers, true);
+    }
+
+    // the methods of RefreshTokenRepositoryInterface
+}
+~~~
+
+* Your scope repository has to know `offline_access`, like any other scope.
+* Decide by `$scopeIdentifiers`, the scopes that the refresh token would have. The access token may have fewer.
+* The client and the user are available with `$accessToken->getClient()` and `$accessToken->getUserIdentifier()`.
+* `$grantType` is the grant of the current request, so `refresh_token` on a refresh.
+* The method can only say no. It is not called for clients that may not use the `refresh_token` grant.
+* If it returns `false` on a refresh, the client gets a last access token and the session ends. The used refresh token is revoked, also with `revokeRefreshTokens(false)`.
+
+The policy works for all grants that issue refresh tokens. The repository that you pass to each grant has to implement it.
 
 ## Setup
 

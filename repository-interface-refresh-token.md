@@ -8,7 +8,7 @@ permalink: /refresh-token-repository-interface/
 
 ## getNewRefreshToken() : RefreshTokenEntityInterface
 
-This method should return an implementation of `\League\OAuth2\Server\Entities\RefreshTokenEntityInterface`. You can use the following traits to help you implement the required methods from that interface:
+This method should return an implementation of `\League\OAuth2\Server\Entities\RefreshTokenEntityInterface`, or `null` to not issue a refresh token. You can use the following traits to help you implement the required methods from that interface:
 
 * `League\OAuth2\Server\Entities\Traits\RefreshTokenTrait`
 * `League\OAuth2\Server\Entities\Traits\EntityTrait`
@@ -47,3 +47,9 @@ _This method is in the unreleased version of this fork._
 Implement `\League\OAuth2\Server\Repositories\RefreshTokenClaimRepositoryInterface` in addition to this interface to make sure that two requests at the same moment can't use the same refresh token. The method marks the token as used in one atomic operation. Return `true` if this call did that, and `false` if the token was already used, was revoked or does not exist.
 
 See [Security hardening](/security-hardening/#atomic-single-use) for an example. The method is not called if you turned off the revocation of used refresh tokens.
+
+## shouldIssueRefreshToken() : boolean (optional)
+
+_This method is in the unreleased version of this fork._
+
+Implement `\League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface` in addition to this interface to decide per token whether the client gets a refresh token, for example only with the scope `offline_access`. See [Refresh token grant](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token).
