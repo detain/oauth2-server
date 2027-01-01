@@ -47,7 +47,7 @@ $refreshTokenRepository = new RefreshTokenRepository(); // instance of RefreshTo
 // Path to public and private keys
 $privateKey = 'file://path/to/private.key';
 //$privateKey = new CryptKey('file://path/to/private.key', 'passphrase'); // if private key has a pass phrase
-$encryptionKey = 'lxZFUEsBCJ2Yb14IF2ygAHI5N4+ZAUXXaSeeJm6+twsUmIen'; // generate using base64_encode(random_bytes(32))
+$encryptionKey = \Defuse\Crypto\Key::loadFromAsciiSafeString(getenv('OAUTH_ENCRYPTION_KEY')); // generate using vendor/bin/generate-defuse-key
 
 // Setup the authorization server
 $server = new \League\OAuth2\Server\AuthorizationServer(
