@@ -138,6 +138,7 @@ A subclass of `BearerTokenResponse` that builds its own refresh token payload ha
 
 * `getRefreshTokenResources()` as `resources`, unless the list is empty
 * `...$this->getRefreshTokenAuthenticationContext()`
+* `...$this->getRefreshTokenMayAct()`, if you use the [`may_act` claim](/authorization-server/token-exchange-grant/#delegation-and-impersonation)
 * `...$this->getRefreshTokenBinding()`
 
 If you implement `GrantTypeInterface` without `AbstractGrant`, you have to do all of this yourself, including [client assertions](/authorization-server/client-authentication/#private_key_jwt).

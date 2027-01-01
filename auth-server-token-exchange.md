@@ -163,15 +163,14 @@ The resource server has the `act` claim as an array in the request attribute `oa
 
 By default the actor is the client that makes the request. If another party acts, the client can send its token as `actor_token`. Accept a type of token for this with `enableActorTokenType()`, and check `getActorToken()` in the policy. If the subject token has a `may_act` claim, the actor has to match it.
 
-To issue tokens with that claim, extend every grant that issues subject tokens, **also `RefreshTokenGrant`**, and call `setMayAct()` in `prepareAccessToken()`:
+To issue tokens with that claim, extend the grant that issues them, and call `setMayAct()` in `prepareAccessToken()`:
 
 ~~~ php
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
-use League\OAuth2\Server\Grant\RefreshTokenGrant;
 
-trait AddsMayAct
+class MayActAuthCodeGrant extends AuthCodeGrant
 {
     protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
     {
@@ -183,21 +182,16 @@ trait AddsMayAct
         }
     }
 }
-
-class MayActAuthCodeGrant extends AuthCodeGrant
-{
-    use AddsMayAct;
-}
-
-class MayActRefreshTokenGrant extends RefreshTokenGrant
-{
-    use AddsMayAct;
-}
 ~~~
 
-**The library does not carry the claim through a refresh.** If you only extend `AuthCodeGrant`, it is gone after the first refresh, and everybody whom your policy accepts can exchange the token. So decide by something that is still known then, such as the client, the user or the scopes of the token. If the decision depends on the original request, store it yourself, for example with the [authorization](/database-setup/#tokens-that-belong-together).
+Don't set the claim in `getNewToken()` of the repository. That is also called for the exchange itself, which fails if the new token has a claim that the subject token does not have.
 
-Don't do it in `getNewToken()` of the repository. That is also called for the exchange itself, which fails if the new token has a claim that the subject token does not have.
+**The claim is kept when the token is refreshed.** You don't have to do anything for that, but note:
+
+* To change the claim at a refresh, extend `RefreshTokenGrant` in the same way. Call the parent method first, which sets the old claim. What you set after that is used from then on. With `setMayAct([])`, nobody can exchange the new token.
+* Refresh tokens from before you added the claim don't have it, and a refresh doesn't add it. Set it in `RefreshTokenGrant` too, or revoke these refresh tokens.
+* If you remove `MayActTokenInterface` from your access token entity, refresh tokens that have the claim fail with a `LogicException`. The old tokens stay valid.
+* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getRefreshTokenMayAct()`. Otherwise there is a `LogicException` too.
 
 ## Tokens of other issuers
 
