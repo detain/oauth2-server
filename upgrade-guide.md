@@ -8,7 +8,23 @@ permalink: /upgrade-guide/
 
 ## 9.x &rarr; unreleased
 
-This section describes the unreleased version of this fork. Most new features are opt-in, see [Supported RFCs and PSRs](/supported-standards/). The following changes can affect an existing application.
+This section describes the unreleased version of this fork. Most new features are opt-in, see [Supported RFCs and PSRs](/supported-standards/). The following changes can affect an existing application. See [Installation](/installation/#the-unreleased-version) for how to get this version.
+
+### Deployment and Rollback
+
+**Don't run 9.5.0 or older and this version side by side on the same tokens.** An older version does not know the restrictions in authorization codes and refresh tokens, such as the [DPoP](/authorization-server/dpop/) key and the [resources](/authorization-server/resource-indicators/). It ignores them and issues unrestricted tokens, and the restriction is lost for good. Older resource servers also accept an access token that is bound to a key without the key.
+
+To deploy:
+
+1. Update the resource servers. They accept the access tokens of both versions.
+2. Stop all authorization servers with the old version, and then start the new ones.
+3. If that is not possible, update them one by one with the new features turned off. Without `ResourceRestrictedTokenInterface` on the access token entity, requests with a `resource` parameter fail in the meantime. Turn the features on when no old server is left.
+
+To roll back, if you have used DPoP, resource indicators or step-up authentication:
+
+1. Stop all servers with the new version.
+2. Revoke the authorization codes, refresh tokens and access tokens that were issued since you turned the features on. Turning the features off is not enough, because the tokens exist already.
+3. Start the old version. The users concerned have to log in to their clients again.
 
 ### Refresh Token Entity Interface
 
@@ -66,7 +82,7 @@ These changes apply to the token endpoint and to every other endpoint where clie
 - The event `client.authentication.failed` is emitted for these requests too. If you lock out or slow down clients with it, expect more events.
 - **Requests with both a Basic header and a `client_secret` in the body are refused** with `invalid_request`, even if both are right. Previously the header was ignored. The same goes for a Basic header and a body with different client identifiers. Check your logs for such clients before you upgrade. The `client_id` alone may still be sent next to the header.
 - A Basic header that can't be decoded, is empty or has no user name is refused with `invalid_client`. So is a second `Authorization` header next to a Basic header. Previously both were ignored if the body had credentials.
-- **This also affects HTTP Basic that is meant for something else**, such as a proxy or the password of a staging site in front of the token endpoint. Its credentials now count as those of the client. Let the proxy remove the `Authorization` header after it has checked it, if your clients send their credentials in the body. Or protect the site in another way, for example by IP address.
+- **This also affects HTTP Basic that is meant for something else**, such as a proxy or the password of a staging site in front of the token endpoint. Its credentials now count as those of the client. Let the proxy remove the `Authorization` header after it has checked it, if your clients send their credentials in the body. Or protect the site in another way, for example by IP address. Overriding `getBasicAuthCredentials()` no longer makes the library ignore the header. If you can't change the proxy, pass the request without it: `$request->withoutHeader('Authorization')`. Then clients can't use HTTP Basic themselves.
 - Requests with a `client_assertion` or `client_assertion_type` parameter are refused with `invalid_client`, unless you set a validator for them. Previously the parameters were ignored.
 
 See [Client authentication](/authorization-server/client-authentication/).
@@ -84,6 +100,7 @@ The rule for characters also applies to authorization codes and refresh tokens t
 - `AuthorizationServer`, `ResourceServer` and `TokenServer` throw a `LogicException` in the constructor if the key can't be used: an RSA key with less than 2048 bits, an [unsupported type of key](/installation/#which-keys-are-supported), a public key instead of a private one or the other way around. Previously the first request failed, after the access token had been stored. **If your access tokens are opaque or signed by your own code, such a key did no harm before.** Now you have to pass a supported one.
 - If you implement `CryptKeyInterface` yourself, `getKeyContents()` is now called in these constructors.
 - A key that can't be read is no longer shown in stack traces and PHP warnings. The path of a key file can't contain line breaks any more.
+- If a key file has a private key and also a public key or certificate, only the private key counts as private. A public block with text behind its `-----END ...-----` line is skipped, so put nothing there.
 - `CryptKey` raises a notice for a public key file only if everybody can write it. Previously it did for all public keys that everybody can read. If you turned off the check because of that, you can turn it on again.
 
 ### Implicit Grant
@@ -104,6 +121,7 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 
 - Every token request, and the completion of every authorization request, runs on a copy of the grant. If your own grant collects something in a property, such as a counter, it is lost after the request. Keep it in an object that the grant refers to.
 - `AbstractGrant` has more protected methods, such as `prepareAccessToken()`, `resolveResources()`, `getScopeIdentifiers()` and `now()`. `BearerTokenResponse` has `getTokenType()` and `getRefreshTokenBinding()`, among others. If your class already has a method with the name of one of them, rename yours.
+- **If you override `completeAuthorizationRequest()` or build your own payload of authorization codes or refresh tokens**, it has to keep the resources and the authentication of the user, if the request has them. A `LogicException` is thrown otherwise. See [Custom grants](/authorization-server/custom-grants/#subclasses-of-the-existing-grants).
 
 ### Other Changes to Existing Behaviour
 
@@ -111,7 +129,10 @@ PKCE errors in authorization requests, such as a missing code challenge, now hav
 - Errors of the implicit grant are always added to the fragment of the redirect URI, also if you call `generateHttpResponse()` without `$useFragment`.
 - A scope that is repeated in a request is looked up once, and passed to `finalizeScopes()` once.
 - `isAuthCodeRevoked()` is called after the client, the redirect URI and the code verifier have been checked. Previously it was called before.
+- An authorization code with a code challenge but without a method is refused with `invalid_grant`. Previously the code verifier was not checked. This only affects you if you create the `AuthorizationRequest` yourself: call `setCodeChallengeMethod()` after `setCodeChallenge()`.
 - Spaces at the start and end of the `password` and `state` parameters are preserved.
+- Authorization codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant`.
+- If the user denied the request of a device, `access_denied` has the status 400. Previously it was 401.
 - A refresh token with a malformed payload is refused with `invalid_grant`. Previously it caused a `TypeError`.
 - A `LogicException` from your repositories, or from a listener for a reused code, is no longer reported as an `invalid_request` error about decrypting the code.
 
