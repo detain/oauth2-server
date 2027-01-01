@@ -51,6 +51,7 @@ use function json_encode;
 use function preg_match;
 use function property_exists;
 use function sprintf;
+use function strlen;
 
 class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpointMetadataInterface
 {
@@ -144,6 +145,10 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
         if ($encryptedAuthCode === null) {
             throw OAuthServerException::invalidRequest('code');
+        }
+
+        if (strlen($encryptedAuthCode) > static::MAX_ENCRYPTED_LENGTH) {
+            throw OAuthServerException::invalidGrant('Cannot validate the provided authorization code');
         }
 
         try {

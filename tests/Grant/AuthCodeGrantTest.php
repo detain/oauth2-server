@@ -46,6 +46,7 @@ use function json_encode;
 use function parse_str;
 use function parse_url;
 use function str_repeat;
+use function strlen;
 use function time;
 use function uniqid;
 
@@ -1858,6 +1859,50 @@ class AuthCodeGrantTest extends TestCase
             self::assertEquals($e->getErrorType(), 'invalid_grant');
             self::assertEquals($e->getHint(), 'Cannot validate the provided authorization code');
         }
+    }
+
+    public function testTooLongCodeIsNotDecrypted(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('foo');
+
+        $clientRepositoryMock = $this->getMockBuilder(ClientRepositoryInterface::class)->getMock();
+        $clientRepositoryMock->method('getClientEntity')->willReturn($client);
+
+        $grant = new class (
+            $this->getMockBuilder(AuthCodeRepositoryInterface::class)->getMock(),
+            $this->getMockBuilder(RefreshTokenRepositoryInterface::class)->getMock(),
+            new DateInterval('PT10M')
+        ) extends AuthCodeGrant {
+            /**
+             * @var list<int>
+             */
+            public array $decryptedLengths = [];
+
+            protected function decrypt(string $encryptedData): string
+            {
+                $this->decryptedLengths[] = strlen($encryptedData);
+
+                throw new InvalidArgumentException();
+            }
+        };
+        $grant->setClientRepository($clientRepositoryMock);
+
+        foreach ([2097152, 2097153] as $length) {
+            try {
+                $grant->respondToAccessTokenRequest(
+                    (new ServerRequest())->withParsedBody(['client_id' => 'foo', 'code' => str_repeat('a', $length)]),
+                    new StubResponseType(),
+                    new DateInterval('PT10M')
+                );
+                self::fail('The request was accepted');
+            } catch (OAuthServerException $e) {
+                self::assertSame('invalid_grant', $e->getErrorType());
+                self::assertSame('Cannot validate the provided authorization code', $e->getHint());
+            }
+        }
+
+        self::assertSame([2097152], $grant->decryptedLengths);
     }
 
     public function testRespondToAccessTokenRequestNoEncryptionKey(): void
