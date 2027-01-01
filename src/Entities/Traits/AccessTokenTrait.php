@@ -16,7 +16,6 @@ use DateTimeImmutable;
 use Lcobucci\JWT\Builder;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
@@ -25,7 +24,7 @@ use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
-use RuntimeException;
+use League\OAuth2\Server\JwtKey;
 use SensitiveParameter;
 
 /**
@@ -55,15 +54,11 @@ trait AccessTokenTrait
      */
     public function initJwtConfiguration(): void
     {
-        $privateKeyContents = $this->privateKey->getKeyContents();
-
-        if ($privateKeyContents === '') {
-            throw new RuntimeException('Private key is empty');
-        }
+        $signingKey = JwtKey::forSigning($this->privateKey);
 
         $this->jwtConfiguration = Configuration::forAsymmetricSigner(
-            new Sha256(),
-            InMemory::plainText($privateKeyContents, $this->privateKey->getPassPhrase() ?? ''),
+            $signingKey->signer,
+            $signingKey->key,
             InMemory::plainText('empty', 'empty')
         );
     }

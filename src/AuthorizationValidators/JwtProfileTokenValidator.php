@@ -16,8 +16,6 @@ use DateInterval;
 use DateTimeImmutable;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Exception as JwtException;
-use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint;
@@ -31,10 +29,10 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\JwtKey;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 use SensitiveParameter;
 use TypeError;
 
@@ -70,7 +68,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
     private DateInterval $leeway;
 
     /**
-     * @param CryptKeyInterface|string $publicKey          The RSA public key of the authorization server
+     * @param CryptKeyInterface|string $publicKey          The public key of the authorization server
      * @param string                   $issuer             The exact "iss" value of the authorization server
      * @param string                   $resourceIdentifier The identifier of this resource server, which "aud" must contain
      * @param DateInterval|null        $leeway             The tolerated clock skew
@@ -100,15 +98,11 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
             $publicKey = new CryptKey($publicKey);
         }
 
-        $publicKeyContents = $publicKey->getKeyContents();
-
-        if ($publicKeyContents === '') {
-            throw new RuntimeException('Public key is empty');
-        }
+        $verificationKey = JwtKey::forVerification($publicKey);
 
         $this->constraints = [
-            // Pins RS256: a token with any other "alg" header, including "none", is rejected
-            new SignedWith(new Sha256(), InMemory::plainText($publicKeyContents, $publicKey->getPassPhrase() ?? '')),
+            // Pins the algorithm of the key: a token with any other "alg" header, including "none", is rejected
+            new SignedWith($verificationKey->signer, $verificationKey->key),
             new IssuedBy($issuer),
             new PermittedFor($resourceIdentifier),
         ];

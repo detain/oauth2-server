@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms
 - Optional `RefreshTokenPolicyInterface` for the refresh token repository, which decides per token whether a refresh token is issued (Issue #1005)
 - PSR-15 middleware for the resource server, `ResourceServerRequestMiddleware` (Issue #942)
+- Support for EC signing keys. Access tokens are signed and verified with ES256, ES384 or ES512 if the key has the curve P-256, P-384 or P-521, and with RS256 if it is an RSA key as before. This includes RFC 9068 access tokens, introspection, revocation and token exchange (Issue #1291)
 
 ### Changed
 
@@ -54,6 +55,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
 - `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
 - `psr/http-factory` is now a direct dependency (Issue #942)
+- `AuthorizationServer`, `ResourceServer` and `TokenServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
 
 ### Fixed
 
@@ -70,7 +72,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
 - A scope that is repeated in a request is looked up only once
 - A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it
-- Require `lcobucci/jwt` 5.6.3, because 5.6.0 raises a `TypeError` for malformed tokens
+- Require `lcobucci/jwt` 5.6.3, because older versions raise a `TypeError` for malformed tokens and for some malformed ECDSA signatures
 
 ## [9.5.0] - 2026-11-20
 

@@ -17,8 +17,6 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Exception as JwtException;
-use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\UnencryptedToken;
@@ -27,9 +25,9 @@ use Lcobucci\JWT\Validation\Validator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\JwtKey;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 use SensitiveParameter;
 use TypeError;
 
@@ -62,7 +60,7 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
     private DateInterval $leeway;
 
     /**
-     * @param CryptKeyInterface|string $publicKey The RSA public key that belongs to the private key of the server
+     * @param CryptKeyInterface|string $publicKey The public key that belongs to the private key of the server
      * @param DateInterval|null        $leeway    The tolerated difference between the clocks of several servers, for
      *                                            tokens that are not valid yet. Expired tokens are never accepted
      */
@@ -75,17 +73,10 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
             $publicKey = new CryptKey($publicKey);
         }
 
-        $publicKeyContents = $publicKey->getKeyContents();
+        $verificationKey = JwtKey::forVerification($publicKey);
 
-        if ($publicKeyContents === '') {
-            throw new RuntimeException('Public key is empty');
-        }
-
-        // Pins RS256: a token with any other "alg" header, including "none", is rejected
-        $this->signatureConstraint = new SignedWith(
-            new Sha256(),
-            InMemory::plainText($publicKeyContents, $publicKey->getPassPhrase() ?? '')
-        );
+        // Pins the algorithm of the key: a token with any other "alg" header, including "none", is rejected
+        $this->signatureConstraint = new SignedWith($verificationKey->signer, $verificationKey->key);
 
         $this->leeway = $leeway ?? new DateInterval('PT0S');
     }

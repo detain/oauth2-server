@@ -15,8 +15,6 @@ namespace League\OAuth2\Server\Entities\Traits;
 use DateTimeImmutable;
 use Lcobucci\JWT\Encoding\ChainedFormatter;
 use Lcobucci\JWT\Encoding\JoseEncoder;
-use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token\Builder;
 use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
@@ -26,8 +24,8 @@ use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
+use League\OAuth2\Server\JwtKey;
 use LogicException;
-use RuntimeException;
 use SensitiveParameter;
 
 use function array_keys;
@@ -60,7 +58,10 @@ trait JwtProfileAccessTokenTrait
     private ?string $keyId = null;
 
     /**
-     * Set the private key used to sign this access token. It must be an RSA key.
+     * Set the private key used to sign this access token. The key decides the
+     * algorithm. RFC 9068, section 2.1 requires every implementation to support
+     * RS256, so check that the resource servers can verify tokens signed with
+     * an EC key before using one.
      */
     public function setPrivateKey(
         #[SensitiveParameter]
@@ -121,11 +122,7 @@ trait JwtProfileAccessTokenTrait
             throw new LogicException('An issuer must be set to issue an RFC 9068 access token');
         }
 
-        $privateKeyContents = $this->privateKey->getKeyContents();
-
-        if ($privateKeyContents === '') {
-            throw new RuntimeException('Private key is empty');
-        }
+        $signingKey = JwtKey::forSigning($this->privateKey);
 
         // Dates as whole seconds, the form of NumericDate every JWT library reads
         $builder = Builder::new(new JoseEncoder(), ChainedFormatter::withUnixTimestampDates())
@@ -178,10 +175,7 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim($name, $value);
         }
 
-        return $builder->getToken(
-            new Sha256(),
-            InMemory::plainText($privateKeyContents, $this->privateKey->getPassPhrase() ?? '')
-        )->toString();
+        return $builder->getToken($signingKey->signer, $signingKey->key)->toString();
     }
 
     abstract public function getClient(): ClientEntityInterface;

@@ -19,7 +19,6 @@ use InvalidArgumentException;
 use Lcobucci\JWT\Configuration;
 use Lcobucci\JWT\Exception;
 use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
 use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
@@ -30,10 +29,10 @@ use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\JwtKey;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 use SensitiveParameter;
 use TypeError;
 
@@ -96,8 +95,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
      */
     private function initJwtConfiguration(): void
     {
+        $verificationKey = JwtKey::forVerification($this->publicKey);
+
         $this->jwtConfiguration = Configuration::forSymmetricSigner(
-            new Sha256(),
+            $verificationKey->signer,
             InMemory::plainText('empty', 'empty')
         );
 
@@ -108,18 +109,10 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             }
         };
 
-        $publicKeyContents = $this->publicKey->getKeyContents();
-
-        if ($publicKeyContents === '') {
-            throw new RuntimeException('Public key is empty');
-        }
-
         $this->jwtConfiguration = $this->jwtConfiguration->withValidationConstraints(
             new LooseValidAt($clock, $this->jwtValidAtDateLeeway),
-            new SignedWith(
-                new Sha256(),
-                InMemory::plainText($publicKeyContents, $this->publicKey->getPassPhrase() ?? '')
-            )
+            // Pins the algorithm of the key: a token with any other "alg" header, including "none", is rejected
+            new SignedWith($verificationKey->signer, $verificationKey->key)
         );
     }
 

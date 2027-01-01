@@ -54,6 +54,8 @@ class TokenServer implements EmitterAwareInterface
             $publicKey = new CryptKey($publicKey);
         }
 
+        JwtKey::assertCanVerify($publicKey);
+
         $this->publicKey = $publicKey;
     }
 
