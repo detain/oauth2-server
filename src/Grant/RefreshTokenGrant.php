@@ -88,8 +88,8 @@ class RefreshTokenGrant extends AbstractGrant
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
-        // Issue and persist new refresh token if given
-        $refreshToken = $this->issueRefreshToken($accessToken);
+        // The new refresh token must keep its original scopes, even if the access token has fewer
+        $refreshToken = $this->issueRefreshToken($accessToken, $oldRefreshToken['scopes']);
 
         if ($refreshToken !== null) {
             $this->getEmitter()->emit(new RequestRefreshTokenEvent(RequestEvent::REFRESH_TOKEN_ISSUED, $request, $refreshToken));

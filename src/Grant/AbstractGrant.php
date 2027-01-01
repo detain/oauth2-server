@@ -47,6 +47,7 @@ use TypeError;
 
 use function array_filter;
 use function array_key_exists;
+use function array_map;
 use function base64_decode;
 use function bin2hex;
 use function explode;
@@ -517,11 +518,15 @@ abstract class AbstractGrant implements GrantTypeInterface
     }
 
     /**
+     * @param string[]|null $scopeIdentifiers
+     *
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
      */
-    protected function issueRefreshToken(AccessTokenEntityInterface $accessToken): ?RefreshTokenEntityInterface
-    {
+    protected function issueRefreshToken(
+        AccessTokenEntityInterface $accessToken,
+        ?array $scopeIdentifiers = null
+    ): ?RefreshTokenEntityInterface {
         if ($this->supportsGrantType($accessToken->getClient(), 'refresh_token') === false) {
             return null;
         }
@@ -534,6 +539,12 @@ abstract class AbstractGrant implements GrantTypeInterface
 
         $refreshToken->setExpiryDateTime($this->now()->add($this->refreshTokenTTL));
         $refreshToken->setAccessToken($accessToken);
+        $refreshToken->setScopeIdentifiers(
+            $scopeIdentifiers ?? array_map(
+                static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+                $accessToken->getScopes()
+            )
+        );
 
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
