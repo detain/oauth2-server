@@ -41,7 +41,7 @@ $app->get('/.well-known/oauth-protected-resource/v1', function (ServerRequestInt
 }
 ~~~
 
-`bearer_methods_supported` is `["header"]` by default, because that is the only place where this library looks for a token. The class has a setter for every parameter of the RFC except signed metadata. `setAdditionalMember()` sets other parameters and translations, such as `resource_name#it`. Caching and CORS headers are up to your application.
+`bearer_methods_supported` is `["header"]` by default, because that is the only place where this library looks for a token. The class has a setter for every parameter of the RFC except signed metadata. If you use [DPoP](/authorization-server/dpop/), set `setDpopSigningAlgValuesSupported()` to the algorithms of your proof validator, and `setDpopBoundAccessTokensRequired(true)` if the API requires it. `setAdditionalMember()` sets other parameters and translations, such as `resource_name#it`. Caching and CORS headers are up to your application.
 
 ## Sending challenges
 
@@ -57,7 +57,7 @@ $server->setBearerChallenge(new BearerChallenge(
 ));
 ~~~
 
-All three arguments are optional, but at least one is needed. Every exception that `validateAuthenticatedRequest()` throws for a rejected request now carries the challenge, so it also works with `ResourceServerMiddleware`.
+All three arguments are optional, but at least one is needed. Every exception that `validateAuthenticatedRequest()` throws for a rejected request now carries the challenge, so it also works with the [middleware](/resource-server/securing-your-api/#setup).
 
 A request without a Bearer token gets a challenge without an error code:
 
@@ -75,7 +75,7 @@ The library does not know which scopes an operation needs. Check them yourself, 
 ~~~ php
 if (!in_array('files:write', $request->getAttribute('oauth_scopes'), true)) {
     return $server
-        ->insufficientScope(['files:write'], 'File write permission required')
+        ->insufficientScope(['files:write'], 'File write permission required', request: $request)
         ->generateHttpResponse($response);
 }
 ~~~
@@ -85,7 +85,7 @@ HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="api", error="insufficient_scope", error_description="File write permission required", scope="files:write", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/v1"
 ~~~
 
-List all scopes that the operation needs, not only the missing ones. If you throw the exception instead, catch it in your application: `ResourceServerMiddleware` only handles exceptions from the token validation.
+List all scopes that the operation needs, not only the missing ones. The `request` is the validated one. It is only needed with DPoP, so that a client with a bound token gets a DPoP challenge. If you throw the exception instead, catch it in your application: neither middleware class handles exceptions of your handlers. See [Errors in your handlers](/resource-server/securing-your-api/#errors-in-your-handlers).
 
 ## What can go wrong
 

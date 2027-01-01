@@ -21,3 +21,5 @@ The following versions of PHP are supported:
 The `openssl` and `json` extensions are also required.
 
 All HTTP messages passed to the server should be [PSR-7 compliant](https://www.php-fig.org/psr/psr-7/). This ensures interoperability between other packages and frameworks.
+
+The [PSR-15 middleware](/resource-server/securing-your-api/#setup) also needs a [PSR-17](https://www.php-fig.org/psr/psr-17/) response factory.

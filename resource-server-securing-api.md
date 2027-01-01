@@ -6,7 +6,7 @@ permalink: /resource-server/securing-your-api/
 
 # Securing your API
 
-This library provides a PSR-7 friendly resource server middleware that can validate access tokens.
+This library provides resource server middleware that can validate access tokens, for PSR-15 applications and for frameworks with the older double-pass signature.
 
 ## Setup
 
@@ -26,11 +26,22 @@ $server = new \League\OAuth2\Server\ResourceServer(
 );
 ~~~
 
-Then add the middleware to your stack:
+Then add the middleware to your stack. In a [PSR-15](https://www.php-fig.org/psr/psr-15/) application (unreleased version of this fork):
+
+~~~ php
+$middleware = new \League\OAuth2\Server\Middleware\ResourceServerRequestMiddleware(
+    $server,
+    $responseFactory // any PSR-17 response factory
+);
+~~~
+
+If your framework uses callables that take a request, a response and `$next`:
 
 ~~~ php
 new \League\OAuth2\Server\Middleware\ResourceServerMiddleware($server);
 ~~~
+
+Both only let requests with a valid access token through, and answer the others with the error response. Without middleware, call `$server->validateAuthenticatedRequest($request)` yourself. It returns the request with the attributes below.
 
 ## Implementation
 
@@ -45,13 +56,60 @@ If the access token is valid the following attributes will be set on the ServerR
 
 Access tokens from the client credentials grant have no user. `oauth_user_id` is then equal to `oauth_client_id`, so [client and user identifiers must never overlap](/security-hardening/#client-and-user-identifiers).
 
-If the authorization is invalid an instance of `OAuthServerException` will be thrown: `accessDenied`, or `invalidToken` in the cases described below.
+If the authorization is invalid, `validateAuthenticatedRequest()` throws an instance of `OAuthServerException`: `accessDenied`, or `invalidToken` in the cases described below. The middleware turns it into a response.
 
 The scopes are not checked. Compare `oauth_scopes` with what the operation needs in your own code.
 
-The middleware is a callable that takes a request, a response and `$next`. It is not PSR-15 middleware. In a PSR-15 application, call `$server->validateAuthenticatedRequest($request)` from your own middleware. It returns the request with the attributes.
-
 _The following sections describe the unreleased version of this fork._
+
+Depending on the token there are more attributes:
+
+* `oauth_resource_indicators` - the [resources](/authorization-server/resource-indicators/) that the token is restricted to
+* `oauth_acr` and `oauth_auth_time` - how and when the user [logged in](/authorization-server/step-up-authentication/)
+* `oauth_actor` - who acts for the user, after a [token exchange](/authorization-server/token-exchange-grant/#delegation-and-impersonation)
+* `oauth_dpop_jkt` - the key that the token is bound to, if [DPoP](/authorization-server/dpop/) is enabled
+
+## Errors in your handlers
+
+The middleware only handles errors of the token validation. It does not catch exceptions of your handler, not even an `OAuthServerException`. If a handler checks scopes or the [authentication of the user](/authorization-server/step-up-authentication/), it has to return the error response itself:
+
+~~~ php
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\ResourceServer;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+class DeleteFileHandler implements RequestHandlerInterface
+{
+    public function __construct(
+        private ResourceServer $server,
+        private ResponseFactoryInterface $responseFactory
+    ) {
+    }
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        try {
+            if (!in_array('files:write', $request->getAttribute('oauth_scopes'), true)) {
+                throw $this->server->insufficientScope(['files:write'], request: $request);
+            }
+
+            // The user must have logged in within the last 5 minutes
+            $this->server->requireAuthentication($request, maxAge: 300);
+        } catch (OAuthServerException $exception) {
+            return $exception->generateHttpResponse($this->responseFactory->createResponse());
+        }
+
+        // delete the file
+
+        return $this->responseFactory->createResponse(204);
+    }
+}
+~~~
+
+If many handlers do this, throw the exceptions there and put the `try` block into a middleware of your own, between `ResourceServerRequestMiddleware` and the handlers. Without either, access is still denied, but the client gets a general error, typically with the status 500.
 
 ## Other JWTs
 
@@ -76,11 +134,13 @@ Tokens that are bound to another resource, or to none at all, are then rejected.
 
 The same applies to `validateBearerToken()` of the validator, which checks a token that does not come from a request header. It also refuses JWT profile access tokens if resource identifiers are set.
 
-If the token is bound to any resources, they are available as the `oauth_resource_indicators` request attribute.
-
 ## Send challenges
 
 Call `setBearerChallenge()` to send a `WWW-Authenticate: Bearer` header with every rejected request. A rejected token then results in an `invalid_token` error instead of `access_denied`. `insufficientScope()` creates the 403 response for a token without the necessary scopes. See [Protected resource metadata](/resource-server/protected-resource-metadata/).
+
+## Accept tokens that are bound to a key
+
+A token that is bound to a [DPoP](/authorization-server/dpop/#resource-server) key is rejected until you call `enableDPoP()`, because the server can't check that the client has the key.
 
 ## Validate JWT profile access tokens
 
