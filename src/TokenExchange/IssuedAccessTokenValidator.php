@@ -186,11 +186,12 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
             $jwt = (new Parser(new JoseEncoder()))->parse($token);
         } catch (JwtException | TypeError) {
             // The messages of the parser can quote the token, so they are not passed on.
-            // lcobucci/jwt 5.6.0 raises a TypeError for a date claim that is not a scalar.
+            // lcobucci/jwt raised a TypeError for a date claim that is not a scalar before version 5.6.2. A token must never
+            // be able to do that.
             throw OAuthServerException::accessDenied('Access token could not be parsed');
         }
 
-        // No extension is supported (RFC 7515, section 4.1.11). Older versions of lcobucci/jwt do not check this.
+        // No extension is supported (RFC 7515, section 4.1.11). lcobucci/jwt did not check this before version 5.6.3.
         if (!$jwt instanceof UnencryptedToken || $jwt->headers()->has('crit')) {
             throw OAuthServerException::accessDenied('Access token could not be parsed');
         }

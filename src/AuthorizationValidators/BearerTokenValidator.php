@@ -157,7 +157,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             // Attempt to parse the JWT
             $token = $this->jwtConfiguration->parser()->parse($jwt);
         } catch (Exception | TypeError $exception) {
-            // lcobucci/jwt 5.6.0 raises a TypeError for a date claim that is not a scalar
+            // lcobucci/jwt raised a TypeError for a date claim that is not a scalar before version 5.6.2. A token must never
+            // be able to do that
             throw OAuthServerException::accessDenied($exception->getMessage(), null, $exception);
         }
 

@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `OAuthServerException::invalidToken()`, which responds with the `invalid_token` error of RFC 6750 and a `WWW-Authenticate` header
 - OAuth 2.0 Protected Resource Metadata (RFC 9728) with `ProtectedResourceMetadata`
 - Opt-in `WWW-Authenticate: Bearer` challenges (RFC 6750 section 3) for requests rejected by the resource server with `ResourceServer::setBearerChallenge()`
-- `insufficient_scope` and `invalid_token` errors for resource servers with `OAuthServerException::insufficientScope()`, `OAuthServerException::invalidToken()` and `ResourceServer::insufficientScope()`
+- `insufficient_scope` errors for resource servers with `OAuthServerException::insufficientScope()` and `ResourceServer::insufficientScope()`
 - `AuthCodeGrant::requireCodeChallengeForAllClients()` to require PKCE for confidential clients too
 - `AuthCodeGrant::disablePlainCodeChallengeMethod()` to accept only the `S256` code challenge method, and `AuthCodeGrant::getCodeChallengeMethods()` to list the accepted methods
 - Optional `AuthCodeClaimRepositoryInterface`, `RefreshTokenClaimRepositoryInterface` and `DeviceCodeClaimRepositoryInterface`, which let a repository use up an authorization code, refresh token or device code atomically so that concurrent requests can't redeem it twice
@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 - Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both. A refresh token that an override of `AbstractGrant::issueRefreshToken()` creates itself gets the original scopes too, after the override has returned it (upstream PR #1537)
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
-- `BearerTokenValidator` rejects access tokens of the type `at+jwt` (RFC 9068), because it cannot check their audience
+- `BearerTokenValidator` rejects access tokens of the type `at+jwt` (RFC 9068), because it cannot check their audience and would report it as the client. Use `JwtProfileTokenValidator` for them
 - `BearerTokenValidator` and `JwtProfileTokenValidator` remove the request attributes that they know but that do not belong to the access token, for example `oauth_audience`
 - A `scope` parameter with more than 65,536 characters, and a token with more than 262,144 characters that is sent to the revocation or introspection endpoint, are refused with `invalid_request`. Before, a large value could exceed the memory limit
 - `BearerTokenValidator` and `JwtProfileTokenValidator` reject access tokens with a `cnf` claim. Those with `cnf.jkt` are accepted with a DPoP proof by a resource server that has DPoP enabled. For other members, such as `x5t#S256`, the application has to state with `setOtherConfirmationMethods()` on the validator that it checks them
@@ -87,7 +87,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
-- `BearerTokenValidator` rejects RFC 9068 access tokens, whose audience it would report as the client. Use `JwtProfileTokenValidator` for them
 - Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
 - A scope that is repeated in a request is looked up only once
 - A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it

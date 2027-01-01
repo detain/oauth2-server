@@ -86,7 +86,7 @@ $app->post('/access_token', function (): void {
 })->add(new AuthorizationServerMiddleware($app->getContainer()->get(AuthorizationServer::class)));
 
 // Secured API
-$app->group('/api', function (): void {
+$app->group('/api', function (App $app): void {
     $app->get('/user', function (ServerRequestInterface $request, ResponseInterface $response) {
         $params = [];
 

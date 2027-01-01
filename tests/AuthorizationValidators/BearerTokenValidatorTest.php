@@ -554,7 +554,7 @@ class BearerTokenValidatorTest extends TestCase
     }
 
     /**
-     * lcobucci/jwt 5.6.0 raises a TypeError for these. Dates are parsed before the signature is verified.
+     * lcobucci/jwt raised a TypeError for these before version 5.6.2. Dates are parsed before the signature is verified.
      */
     #[DataProvider('malformedDateProvider')]
     public function testBearerTokenValidatorRejectsMalformedDates(string $claims): void

@@ -206,7 +206,8 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
             $token = (new Parser(new JoseEncoder()))->parse($jwt);
         } catch (JwtException | TypeError) {
             // The parser's messages can quote the token, so they are not passed on.
-            // lcobucci/jwt 5.6 raises a TypeError for a date claim that is not a scalar.
+            // lcobucci/jwt raised a TypeError for a date claim that is not a scalar before version 5.6.2. A token must never
+            // be able to do that.
             throw OAuthServerException::invalidToken('Access token could not be parsed');
         }
 
