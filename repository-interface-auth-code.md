@@ -32,6 +32,18 @@ The auth codes contain an expiry date and so will be rejected automatically if u
 
 This method is called when an authorization code is exchanged for an access token. You can also use it in your own business logic.
 
+If you implement `claimAuthCode()`, this method is still called after the tokens have been issued.
+
 ## isAuthCodeRevoked() : boolean
 
-This method is called before an authorization code is exchanged for an access token by the authorization server. Return `true` if the auth code has been manually revoked before it expired. If the auth code is still valid return `false`.
+This method is called before an authorization code is exchanged for an access token by the authorization server. Return `true` if the auth code has been manually revoked before it expired. If the auth code is still valid return `false`. The client, the redirect URI and the code verifier have been checked when this method is called.
+
+Return `true` for a code that has been used too. Use this method for a lookup only, and use `claimAuthCode()` to mark a code as used.
+
+## claimAuthCode() : boolean (optional)
+
+_This method is in the unreleased version of this fork._
+
+Implement `\League\OAuth2\Server\Repositories\AuthCodeClaimRepositoryInterface` in addition to this interface to make sure that two requests at the same moment can't use the same code. The method marks the code as used in one atomic operation. Return `true` if this call did that, and `false` if the code was already used, was revoked or does not exist.
+
+See [Security hardening](/security-hardening/#atomic-single-use) for an example.

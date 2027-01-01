@@ -43,4 +43,85 @@ If the access token is valid the following attributes will be set on the ServerR
 * `oauth_user_id` - the user identifier represented by the access token
 * `oauth_scopes` - an array of string scope identifiers
 
-If the authorization is invalid an instance of `OAuthServerException::accessDenied` will be thrown.
+If the authorization is invalid an instance of `OAuthServerException` will be thrown: `accessDenied`, or `invalidToken` in the cases described below.
+
+The scopes are not checked. Compare `oauth_scopes` with what the operation needs in your own code.
+
+The middleware is a callable that takes a request, a response and `$next`. It is not PSR-15 middleware. In a PSR-15 application, call `$server->validateAuthenticatedRequest($request)` from your own middleware. It returns the request with the attributes.
+
+_The following sections describe the unreleased version of this fork._
+
+## Accept only tokens for this API
+
+By default the resource server accepts every valid access token of the authorization server, also if the client got it for another API. If you use [resource indicators](/authorization-server/resource-indicators/), set the identifiers of this API on the validator:
+
+~~~ php
+$validator = new \League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator($accessTokenRepository);
+$validator->setResourceIdentifiers(['https://api.example.com/v1']);
+
+$server = new \League\OAuth2\Server\ResourceServer(
+    $accessTokenRepository,
+    $publicKeyPath,
+    $validator
+);
+~~~
+
+Tokens that are bound to another resource, or to none at all, are then rejected. Identifiers are compared as exact strings.
+
+If the token is bound to any resources, they are available as the `oauth_resource_indicators` request attribute.
+
+## Send challenges
+
+Call `setBearerChallenge()` to send a `WWW-Authenticate: Bearer` header with every rejected request. A rejected token then results in an `invalid_token` error instead of `access_denied`. `insufficientScope()` creates the 403 response for a token without the necessary scopes. See [Protected resource metadata](/resource-server/protected-resource-metadata/).
+
+## Validate JWT profile access tokens
+
+If the authorization server issues [JWT profile access tokens](/authorization-server/jwt-access-tokens/), pass a `JwtProfileTokenValidator` as the third argument instead:
+
+~~~ php
+$server = new \League\OAuth2\Server\ResourceServer(
+    $accessTokenRepository,
+    $publicKeyPath,
+    new \League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator(
+        $accessTokenRepository,
+        $publicKeyPath,
+        'https://as.example.com', // the issuer
+        'https://api.example.com/v1' // the identifier of this API
+    )
+);
+~~~
+
+It rejects tokens with `invalid_token`, and sets `oauth_audience` in addition to the attributes above. It does not accept the default tokens, and the default validator does not accept JWT profile tokens.
+
+## Custom claims
+
+To add claims to the default access tokens, override `withJwtBuilder()` in your access token entity, which uses `AccessTokenTrait`:
+
+~~~ php
+protected function withJwtBuilder(\Lcobucci\JWT\Builder $builder): \Lcobucci\JWT\Builder
+{
+    return $builder->withClaim('tenant', 'acme');
+}
+~~~
+
+The builder is immutable, so return the result. To read the claims, override `withValidatedRequest()` of the validator. It is called after the token has been validated:
+
+~~~ php
+class TenantTokenValidator extends \League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator
+{
+    protected function withValidatedRequest(
+        \Psr\Http\Message\ServerRequestInterface $request,
+        \Lcobucci\JWT\UnencryptedToken $token
+    ): \Psr\Http\Message\ServerRequestInterface {
+        return $request->withAttribute('tenant', $token->claims()->get('tenant'));
+    }
+}
+
+$server = new \League\OAuth2\Server\ResourceServer(
+    $accessTokenRepository,
+    $publicKeyPath,
+    new TenantTokenValidator($accessTokenRepository)
+);
+~~~
+
+Access tokens are signed but not encrypted, so clients can read the claims. These two methods do not exist for JWT profile access tokens, which have [`getExtraClaims()`](/authorization-server/jwt-access-tokens/#changing-the-claims) instead.

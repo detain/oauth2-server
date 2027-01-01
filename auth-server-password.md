@@ -29,6 +29,7 @@ The authorization server will respond with a JSON object containing the followin
 * `token_type` with the value `Bearer`
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a JWT signed with the authorization server's private key
+* `scope` a space-delimited list of the scopes of the access token. It can differ from the requested scopes, and is left out if the token has none (unreleased version)
 * `refresh_token` an encrypted payload that can be used to refresh the access token when it expires.
 
 ## Setup

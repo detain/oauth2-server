@@ -14,6 +14,15 @@ This method should return an implementation of `\League\OAuth2\Server\Entities\A
 * `League\OAuth2\Server\Entities\Traits\EntityTrait`
 * `League\OAuth2\Server\Entities\Traits\TokenEntityTrait`
 
+The library does not set the client, the scopes and the user identifier on the entity. Do that here, with the arguments of this method.
+
+The unreleased version of this fork has two optional additions:
+
+* `League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait` can replace `AccessTokenTrait` to issue standard [JWT profile access tokens](/authorization-server/jwt-access-tokens/)
+* `League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` are required if clients send the `resource` parameter, see [Resource indicators](/authorization-server/resource-indicators/)
+
+To add your own claims to the default access tokens, see [Custom claims](/resource-server/securing-your-api/#custom-claims).
+
 ## persistNewAccessToken() : void
 
 When a new access token is created this method will be called. You don't have to do anything here but for auditing you probably want to.
@@ -21,7 +30,7 @@ When a new access token is created this method will be called. You don't have to
 The access token entity passed in has a number of methods you can call which contain data worth saving to a database:
 
 * `getIdentifier() : string` this is randomly generated unique identifier (of 80+ characters in length) for the access token.
-* `getExpiryDateTime() :  \DateTime` the expiry date and time of the access token.
+* `getExpiryDateTime() :  \DateTimeImmutable` the expiry date and time of the access token.
 * `getUserIdentifier() : string|null` the user identifier represented by the access token. 
 * `getScopes() : ScopeEntityInterface[]` an array of scope entities
 * `getClient()->getIdentifier() : string` the identifier of the client who requested the access token.
@@ -31,6 +40,8 @@ JWT access tokens contain an expiry date and so will be rejected automatically w
 ## revokeAccessToken() : void
 
 This method is called when a refresh token is used to reissue an access token. The original access token is revoked a new access token is issued.
+
+It is also called by the [revocation endpoint](/authorization-server/token-revocation-and-introspection/), possibly for a token that is already revoked. That must not cause an error.
 
 ## isAccessTokenRevoked() : boolean
 

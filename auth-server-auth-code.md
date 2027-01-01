@@ -6,6 +6,8 @@ permalink: /authorization-server/auth-code-grant/
 
 # Authorization code grant
 
+_This page includes changes from the unreleased version of this fork, see the [upgrade guide](/upgrade-guide/)._
+
 The authorization code grant should be very familiar if you've ever signed into a web app using your Facebook or Google account.
 
 ## Flow
@@ -19,6 +21,9 @@ The client will redirect the user to the authorization server with the following
 * `redirect_uri` with the client redirect URI. This parameter is optional, but if not send the user will be redirected to a pre-registered redirect URI.
 * `scope` a space delimited list of scopes
 * `state` with a [CSRF](https://en.wikipedia.org/wiki/Cross-site_request_forgery) token. This parameter is optional but highly recommended. You should store the value of the CSRF token in the user's session to be validated when they return.
+* `code_challenge` with the [PKCE](https://tools.ietf.org/html/rfc7636) code challenge. This parameter is required for public clients, and for all clients if you call [`requireCodeChallengeForAllClients()`](/security-hardening/)
+* `code_challenge_method` with the value `S256`. If this parameter is not sent, `plain` is used.
+* `resource` with the URI of the API that the token is for. This parameter is optional, see [Resource indicators](/authorization-server/resource-indicators/).
 
 All of these parameters will be validated by the authorization server.
 
@@ -28,6 +33,9 @@ If the user approves the client they will be redirected from the authorization s
 
 * `code` with the authorization code
 * `state` with the state parameter sent in the original request. You should compare this value with the value stored in the user's session to ensure the authorization code obtained is in response to requests made by this client rather than another client application.
+* `iss` with the issuer identifier of the authorization server, if you set one with [`setIssuer()`](/security-hardening/#issuer-identification)
+
+If the user denies the request, or if the scope, the code challenge or the resource is not valid, the user is redirected with an `error` parameter instead. If the client or the redirect URI is not valid, the user is not redirected.
 
 ### Part Two
 
@@ -38,6 +46,8 @@ The client will now send a POST request to the authorization server with the fol
 * `client_secret` with the client secret
 * `redirect_uri` must be identical to the `redirect_uri` parameter included in Part One. If no `redirect_uri` parameter was included in Part One, this parameter should be omitted.
 * `code` with the authorization code from the query string
+* `code_verifier` with the PKCE code verifier, if a `code_challenge` was sent in Part One
+* `resource` to limit the access token to some of the resources from Part One. This parameter is optional.
  
 Note that you need to decode the `code` query string first. You can do that with `urldecode($code)`.
 
@@ -46,7 +56,14 @@ The authorization server will respond with a JSON object containing the followin
 * `token_type` with the value `Bearer`
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a JWT signed with the authorization server's private key
+* `scope` a space-delimited list of the scopes of the access token. It can differ from the requested scopes, and is left out if the token has none
 * `refresh_token` an encrypted payload that can be used to refresh the access token when it expires.
+
+An authorization code can only be used once. To enforce that for requests at the same moment too, and to react when a code is used again, see [Security hardening](/security-hardening/#atomic-single-use).
+
+### Redirect URIs
+
+The `redirect_uri` has to be identical to one that is registered for the client. The only exception is for native apps: `http://127.0.0.1` and `http://[::1]` may use any port. `http://localhost` has to match exactly, including the port.
 
 ## Setup
 

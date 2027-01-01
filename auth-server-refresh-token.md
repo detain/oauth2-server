@@ -6,6 +6,8 @@ permalink: /authorization-server/refresh-token-grant/
 
 # Refresh token grant
 
+_This page includes changes from the unreleased version of this fork, see the [upgrade guide](/upgrade-guide/)._
+
 Access tokens eventually expire; however some grants respond with a refresh token which enables the client to refresh the access token.
 
 ## Flow
@@ -17,13 +19,25 @@ The client sends a POST request with following body parameters to the authorizat
 * `client_id` with the the client's ID
 * `client_secret` with the client's secret
 * `scope` with a space-delimited list of requested scope permissions. This is optional; if not sent the original scopes will be used, otherwise you can request a reduced set of scopes.
+* `resource` to limit the new access token to some of the granted [resources](/authorization-server/resource-indicators/). This is optional; if not sent the access token is bound to all granted resources.
 
 The authorization server will respond with a JSON object containing the following properties:
 
 * `token_type` with the value `Bearer`
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a new JWT signed with the authorization server's private key
+* `scope` a space-delimited list of the scopes of the access token. It can differ from the requested scopes, and is left out if the token has none
 * `refresh_token` an encrypted payload that can be used to refresh the access token when it expires
+
+### Scopes
+
+Requesting fewer scopes only affects the new access token. The new refresh token keeps the original scopes, so the client can request them again later. Requesting a scope that was not part of the original ones is refused with `invalid_scope`.
+
+### Reuse of refresh tokens
+
+The old refresh token and its access token are revoked when the client gets new ones. A refresh token that is used again is refused with `invalid_grant`. See [Security hardening](/security-hardening/#atomic-single-use) for how to enforce this for requests at the same moment too, and how to react when a used token is presented again.
+
+You can turn this off with `$server->revokeRefreshTokens(false)`, before you enable the grants. The old refresh token then remains valid, which is not recommended.
 
 ## Setup
 
