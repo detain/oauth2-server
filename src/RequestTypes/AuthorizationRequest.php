@@ -76,7 +76,7 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
      *
      * @var list<non-empty-string>
      */
-    protected array $resources = [];
+    private array $resources = [];
 
     /**
      * What the client asks of the authentication of the user (if anything)
