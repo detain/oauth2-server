@@ -42,6 +42,9 @@
             background: #22303f;
             border-radius: 3px;
         }
+        main article {
+            max-width: none;
+        }
 	</style>
 </head>
 <body>
@@ -57,7 +60,7 @@
 </section>
 
 <header>
-    <a class="logo" href="/">
+    <a class="logo" href="{{ '/' | relative_url }}">
         {% if site.data.images.logo %}
             <span class="icon">
                 <img src="{{ site.data.images.logo }}" width="50" height="40" alt="{{ site.data.project.title }} - {{ site.data.project.tagline }}">
@@ -87,14 +90,18 @@
             <ul>
                 {% for link in section[1] %}
                     <li {% if page.url == link[1] %}class="selected"{% endif %}>
-                        <a href="{{ link[1] }}">{{ link[0] }}</a>
+                        <a href="{{ link[1] | relative_url }}">{{ link[0] }}</a>
                     </li>
                 {% endfor %}
             </ul>
         {% endfor %}
     </menu>
     <article>
-        {{ content }}
+        {% comment %} The pages link from the root, but the site may be published below a path {% endcomment %}
+        {% assign root = '/' | relative_url %}
+        {% assign root_href = 'href="' | append: root %}
+        {% assign root_src = 'src="' | append: root %}
+        {{ content | replace: 'href="/', root_href | replace: 'src="/', root_src }}
     </article>
 </main>
 
