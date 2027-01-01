@@ -59,15 +59,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both (upstream PR #1537)
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
 - `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
-- `psr/http-factory` is now a direct dependency (Issue #942)
+- `psr/http-factory` and `psr/http-server-handler` are now direct dependencies (Issue #942)
 - `AuthorizationServer`, `ResourceServer` and `TokenServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
 - A confidential client that sends no secret, and a request whose `Authorization` header names no client, now get `invalid_client` (HTTP 401, code 4) instead of `invalid_request` (HTTP 400, code 3), and the `client.authentication.failed` event is emitted (Issue #792)
-- Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored (Issue #889)
+- Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored. This also affects a Basic header that is meant for a proxy or web server in front of the token endpoint (Issue #889)
 - Scopes with characters that RFC 6749 section 3.3 does not allow are refused with `invalid_scope` before the scope repository is asked. This includes the scopes of authorization codes and refresh tokens that were issued earlier (Issue #956)
 - `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
 - Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 - `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
-- Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored. This also affects a Basic header that is meant for a proxy or web server in front of the token endpoint (Issue #889)
 
 ### Deprecated
 
@@ -84,16 +83,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
 - `BearerTokenValidator` rejects RFC 9068 access tokens, whose audience it would report as the client. Use `JwtProfileTokenValidator` for them
-- `BearerTokenValidator` rejects JWTs without a `jti` or `scopes` claim, such as ID tokens signed with the same key
 - Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
 - A scope that is repeated in a request is looked up only once
 - A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it
 - Require `lcobucci/jwt` 5.6.3, or 5.7.1. Versions before 5.6.2 raise a `TypeError` for some malformed tokens and ECDSA signatures, and 5.7.0 and versions before 5.6.3 accept tokens with a critical header extension that they don't support (Issue #1291)
 - If the file of the public key also has an encrypted private key, OpenSSL no longer asks for the pass phrase on the terminal when an access token is verified (Issue #1291)
-- Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
-- `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
-- `BearerTokenValidator` rejects a JWT without an audience, instead of raising a PHP warning and setting `oauth_client_id` to `null` (Related to issue #857)
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and OpenSSL no longer asks for a pass phrase on the terminal if the one of an encrypted private key is wrong or missing. If the same file has a public key or certificate, that is used (Issue #740)
+- `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
 - `BearerTokenValidator` rejects other JWTs that are signed with the same key, such as OpenID Connect ID tokens: those without a string as `jti`, which raised a `TypeError`, those without `scopes`, and those without an audience, which raised a PHP warning and set `oauth_client_id` to `null` (Related to issue #857)
 
 ## [9.5.0] - 2026-11-20
