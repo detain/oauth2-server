@@ -217,6 +217,11 @@ class OpaqueTokenValidator implements AuthorizationValidatorInterface
         $token = $this->tokenStorage->find(hash('sha256', $matches[1]))
             ?? throw OAuthServerException::accessDenied('Invalid access token');
 
+        // If you use resource indicators: is the token for this API?
+        if (!in_array('https://api.example.com/v1', $token['resources'], true)) {
+            throw OAuthServerException::accessDenied('The access token is not valid for this resource server');
+        }
+
         DPoPTokenBinding::check(
             $request,
             $token['dpop_jkt'] === null ? null : ['jkt' => $token['dpop_jkt']]

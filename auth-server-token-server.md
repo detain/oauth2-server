@@ -22,7 +22,7 @@ $tokenServer = new \League\OAuth2\Server\TokenServer(
     $clientRepository, // instance of ClientRepositoryInterface
     $accessTokenRepository, // instance of AccessTokenRepositoryInterface
     $refreshTokenRepository, // instance of RefreshTokenRepositoryInterface
-    'file://path/to/public.key',
+    'file:///path/to/public.key',
     $encryptionKey // the same Defuse\Crypto\Key object as for the authorization server
 );
 
@@ -37,6 +37,9 @@ Use a `Key` object and not a string as the [encryption key](/security-hardening/
 ## Revocation
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->post('/revoke_token', function (ServerRequestInterface $request, ResponseInterface $response) use ($tokenServer) {
 
     try {
@@ -69,6 +72,9 @@ If you publish [server metadata](/authorization-server/metadata/#other-endpoints
 ## Introspection
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->post('/introspect_token', function (ServerRequestInterface $request, ResponseInterface $response) use ($tokenServer) {
 
     try {
@@ -105,6 +111,8 @@ The response for an active access token looks like this:
 }
 ~~~
 
+**`"active": true` does not mean that the token is for the API that asks.** If you use resource indicators, the resource server has to check that `aud` contains its own identifier, and refuse the token otherwise.
+
 `aud` has the [resources](/authorization-server/resource-indicators/) of the token. For a default access token without resources it is the client identifier. If the token has them, the response also contains `acr`, `auth_time`, `act` and `may_act`. To add members, override `getExtraParams()` of `IntrospectionResponse` and pass your class to `setResponseType()` of the handler.
 
 **A token that is bound to a [DPoP](/authorization-server/dpop/) key has the `token_type` `DPoP` and a `cnf` member.** The resource server then has to check the proof of the request. It must not accept such a token as a Bearer token. In a custom validator, pass `cnf` to [`DPoPTokenBinding::check()`](/authorization-server/dpop/#opaque-tokens-and-custom-validators).
@@ -113,7 +121,7 @@ The response for an active access token looks like this:
 
 The caller has to be a confidential client. By default it only sees the tokens that were issued to it, and access tokens that are meant for it. Those have its client identifier in `aud`, or as one of their [resources](/authorization-server/resource-indicators/). Every other token is reported as `{"active": false}`. The same goes for a token that has expired or is not valid yet, without any tolerance for clock differences.
 
-So the simplest setup for a resource server is a confidential client whose identifier is the resource that clients ask for, such as `https://api.example.com/v1`.
+So the simplest setup for a resource server is a confidential client whose identifier is the resource that clients ask for, such as `https://api.example.com/v1`. Such a client can't use HTTP Basic, because of the colon in its identifier. It has to send its secret in the body (`client_secret_post`) or use [`private_key_jwt`](/authorization-server/client-authentication/#private_key_jwt).
 
 **Any other resource server gets `{"active": false}` for the tokens of your clients until you allow it to see them.** The library can't tell a resource server from an ordinary client, so you have to. Override `mayIntrospect()`:
 
@@ -153,6 +161,7 @@ It throws an `OAuthServerException` if the token is unknown or revoked, but it s
 
 * Exceptions from your repositories are not caught. Turn them into a 5xx response, as above, so that a database problem does not look like an inactive token.
 * `OAuthServerException` can also be a `server_error`. `generateHttpResponse()` sends it as a 500.
+* **Use one key pair per issuer.** `iss` is not checked. If several issuers share a key pair, for example the tenants of an installation, the tokens of the others are reported as active too, unless your access token repository treats unknown identifiers as revoked.
 * Both RFCs ask for protection against guessing. Rate limiting is up to your application.
 * Parameters are only read from the request body.
 * A token with more than 262,144 characters is refused with `invalid_request` and the status 413.

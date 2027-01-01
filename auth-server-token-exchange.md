@@ -16,7 +16,7 @@ With [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693) a client exchanges a tok
 
 ### The policy
 
-In this example the client `orders-api` may exchange tokens that were issued to the client `web-shop`, to call the stock API with the scope `stock:read`. Everything else is refused:
+In this example the client `orders-api` may exchange tokens that the client `web-shop` got for the orders API, to call the stock API with the scope `stock:read`. Everything else is refused:
 
 ~~~ php
 use League\OAuth2\Server\TokenExchange\TokenExchangeApproval;
@@ -32,6 +32,7 @@ class TokenExchangePolicy implements TokenExchangePolicyInterface
         if (
             $request->getClient()->getIdentifier() !== 'orders-api'
             || $request->getSubjectToken()->getClientIdentifier() !== 'web-shop'
+            || $request->getSubjectToken()->getResources() !== ['https://orders.example.com'] // the API of this client
             || $request->getActorToken() !== null
             || $request->getResources() !== [$stockApi]
             || $request->getAudiences() !== []
@@ -47,7 +48,7 @@ class TokenExchangePolicy implements TokenExchangePolicyInterface
 }
 ~~~
 
-Write a policy as a list of what is allowed, and return `null` at the end. At least check **who** exchanges the token (`getClient()`), **whose** token it is (`getSubjectToken()`), and **where** the new token can be used (`getResources()` and `getAudiences()`). A policy that approves everything lets every client turn any token into one for any API. The new token can be exchanged again, so also think about chains.
+Write a policy as a list of what is allowed, and return `null` at the end. At least check **who** exchanges the token (`getClient()`), **whose** token it is (`getSubjectToken()`), that it **was meant for** the client that exchanges it (`getSubjectToken()->getResources()`), and **where** the new token can be used (`getResources()` and `getAudiences()`). A policy that approves everything lets every client turn any token into one for any API. The new token can be exchanged again, so also think about chains.
 
 `null` results in an `invalid_request` error. To send another one, throw an `OAuthServerException`, for example `OAuthServerException::invalidTarget()`.
 
@@ -87,13 +88,25 @@ $grant = new TokenExchangeGrant(new TokenExchangePolicy());
 // Accept access tokens of this authorization server
 $grant->enableSubjectTokenType(
     TokenType::ACCESS_TOKEN,
-    new IssuedAccessTokenValidator($accessTokenRepository, 'file://path/to/public.key')
+    new IssuedAccessTokenValidator($accessTokenRepository, 'file:///path/to/public.key')
 );
 
 $server->enableGrantType($grant, new \DateInterval('PT10M'));
 ~~~
 
 `IssuedAccessTokenValidator` accepts the default access tokens and JWT profile access tokens, and refuses expired and revoked ones.
+
+**Use one key pair per issuer.** The validator takes every access token that was signed with the key for one of this server. If several issuers share a key pair, for example the tenants of an installation, their tokens can be exchanged for each other, and the same user identifier can stand for different people. With [JWT profile access tokens](/authorization-server/jwt-access-tokens/) you can at least set the expected issuer. Tokens of another issuer or without one are then refused:
+
+~~~ php
+use League\OAuth2\Server\TokenExchange\IssuedAccessTokenValidator;
+
+$validator = new IssuedAccessTokenValidator(
+    $accessTokenRepository,
+    'file:///path/to/public.key',
+    issuer: 'https://as.example.com'
+);
+~~~
 
 ## The request
 
@@ -150,26 +163,39 @@ The resource server has the `act` claim as an array in the request attribute `oa
 
 By default the actor is the client that makes the request. If another party acts, the client can send its token as `actor_token`. Accept a type of token for this with `enableActorTokenType()`, and check `getActorToken()` in the policy. If the subject token has a `may_act` claim, the actor has to match it.
 
-To issue tokens with that claim, extend the grant that issues the subject tokens, and call `setMayAct()` in `prepareAccessToken()`:
+To issue tokens with that claim, extend every grant that issues subject tokens, **also `RefreshTokenGrant`**, and call `setMayAct()` in `prepareAccessToken()`:
 
 ~~~ php
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
+use League\OAuth2\Server\Grant\RefreshTokenGrant;
 
-class MayActAuthCodeGrant extends AuthCodeGrant
+trait AddsMayAct
 {
     protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
     {
         parent::prepareAccessToken($accessToken);
 
-        // Only this client may act for the user
-        if ($accessToken instanceof MayActTokenInterface) {
+        // Only orders-api may act for the users of web-shop
+        if ($accessToken instanceof MayActTokenInterface && $accessToken->getClient()->getIdentifier() === 'web-shop') {
             $accessToken->setMayAct(['client_id' => 'orders-api']);
         }
     }
 }
+
+class MayActAuthCodeGrant extends AuthCodeGrant
+{
+    use AddsMayAct;
+}
+
+class MayActRefreshTokenGrant extends RefreshTokenGrant
+{
+    use AddsMayAct;
+}
 ~~~
+
+**The library does not carry the claim through a refresh.** If you only extend `AuthCodeGrant`, it is gone after the first refresh, and everybody whom your policy accepts can exchange the token. So decide by something that is still known then, such as the client, the user or the scopes of the token. If the decision depends on the original request, store it yourself, for example with the [authorization](/database-setup/#tokens-that-belong-together).
 
 Don't do it in `getNewToken()` of the repository. That is also called for the exchange itself, which fails if the new token has a claim that the subject token does not have.
 

@@ -27,6 +27,9 @@ $metadata = AuthorizationServerMetadata::fromAuthorizationServer($server, 'https
 Then serve it at the well-known URL:
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->get('/.well-known/oauth-authorization-server', function (ServerRequestInterface $request, ResponseInterface $response) use ($metadata) {
     return $metadata->generateHttpResponse($response);
 });
@@ -55,6 +58,8 @@ Caching and CORS headers are up to your application.
 If the issuer has a path, the well-known part goes between the host and the path. `getWellKnownUrl()` returns the right URL:
 
 ~~~ php
+use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
+
 AuthorizationServerMetadata::getWellKnownUrl('https://as.example.com/tenant1');
 // https://as.example.com/.well-known/oauth-authorization-server/tenant1
 ~~~
@@ -64,7 +69,7 @@ AuthorizationServerMetadata::getWellKnownUrl('https://as.example.com/tenant1');
 * `grant_types_supported` - the identifiers of the enabled grants, including custom ones. The implicit grant is left out if [DPoP is required](/authorization-server/dpop/#requiring-dpop) for all clients, because it is refused then
 * `response_types_supported` and `response_modes_supported` - from the authorization code and implicit grants
 * `code_challenge_methods_supported` - the PKCE methods that the authorization code grant accepts
-* `token_endpoint_auth_methods_supported` - `client_secret_basic` and `client_secret_post`, plus `none` if the authorization code, device code, password or refresh token grant is enabled, and `private_key_jwt` if you set a [validator for client assertions](/authorization-server/client-authentication/#private_key_jwt)
+* `token_endpoint_auth_methods_supported` - `client_secret_basic` and `client_secret_post`, plus `none` if the authorization code, device code, password or refresh token grant is enabled, or the token exchange grant with `allowPublicClients()`, and `private_key_jwt` if you set a [validator for client assertions](/authorization-server/client-authentication/#private_key_jwt)
 * `token_endpoint_auth_signing_alg_values_supported` - the algorithms of that validator
 * `dpop_signing_alg_values_supported` - if [DPoP](/authorization-server/dpop/) is enabled
 * `require_pushed_authorization_requests` - if you called [`requirePushedAuthorizationRequests()`](/authorization-server/pushed-authorization-requests/#requiring-it)

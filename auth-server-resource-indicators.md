@@ -41,7 +41,9 @@ With `AccessTokenTrait`, the resources go into a custom `resource` claim and `au
 
 ## 2. Decide which resources are allowed
 
-**Without a listener, every well-formed URI is accepted as a resource.** Subscribe to the event that is emitted before an access token is issued, also when a token is refreshed:
+**Without a listener, every well-formed URI is accepted as a resource.** With `AccessTokenTrait`, a client can only narrow its token that way. With [JWT profile access tokens](/authorization-server/jwt-access-tokens/) the resources become the audience, so **the client chooses which APIs accept its token**. The listener is a security requirement then.
+
+Subscribe to the event that is emitted before an access token is issued, also when a token is refreshed:
 
 ~~~ php
 use League\OAuth2\Server\RequestAccessTokenResourcesEvent;
@@ -104,7 +106,7 @@ Authorization codes and refresh tokens that were issued without a resource stay 
 * A request can have at most 50 `resource` values with up to 8000 characters each. More are refused with `invalid_target`. A subclass of a grant can change the limits with the constants `MAX_RESOURCE_INDICATORS` and `MAX_RESOURCE_INDICATOR_LENGTH`. If the query or body of a request with a `resource` has more than 256 KiB, the status is 413.
 * The RFC repeats the parameter for several values (`resource=a&resource=b`), of which PHP only keeps the last. The library reads the others from the URI, or from a form-encoded body if that is seekable. If it can't, the token is bound to the last resource only, or to none if the last value is empty (`resource=a&resource=`). `resource[]=a&resource[]=b` always works.
 * The device code grant takes `resource` in the token request. In the device authorization request it is refused.
-* A custom response type that does not extend `BearerTokenResponse` has to implement `GrantedResourcesAwareInterface`. The refresh token needs the list as `resources`, or the restriction is lost on refresh.
-* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `$this->getRefreshTokenResources()` to it as `resources`, unless the list is empty. The library can't detect that it is missing.
+* A custom response type that does not extend `BearerTokenResponse` has to implement `GrantedResourcesAwareInterface`. The refresh token needs the list as `resources`, or the restriction is lost on refresh. The library can't detect that in such a class.
+* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `$this->getRefreshTokenResources()` to it as `resources`, unless the list is empty. In the same way, a subclass of `AuthCodeGrant` that builds its own authorization code has to add `$this->getAuthorizedResources($authorizationRequest)`. Otherwise a `LogicException` is thrown.
 * If you override `issueAccessToken()` in a grant, it is called for tokens with resources too. Call the parent method or keep the resources on the token that you return, otherwise a `LogicException` is thrown. That happens after your method has stored the token and, on a refresh, after the old tokens were revoked.
 * A custom `AuthorizationRequestInterface` implementation has to implement `ResourceIndicatorAwareInterface`.
