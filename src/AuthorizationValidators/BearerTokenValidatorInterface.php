@@ -27,6 +27,9 @@ interface BearerTokenValidatorInterface
      * identifier known to the access token repository, and "client_id" the client the token was issued
      * to. When "client_id" is absent, the first "aud" value is taken as that client.
      *
+     * This does not check a proof of possession: a token with a "cnf" claim is bound to a key. To accept a
+     * request with an access token, use {@see AuthorizationValidatorInterface::validateAuthorization()}.
+     *
      * @param non-empty-string $token
      *
      * @return array<non-empty-string, mixed>

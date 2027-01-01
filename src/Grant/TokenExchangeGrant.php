@@ -39,12 +39,14 @@ use Psr\Http\Message\ServerRequestInterface;
 
 use function array_diff;
 use function array_key_exists;
+use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
 use function explode;
 use function implode;
 use function in_array;
+use function is_string;
 use function sprintf;
 
 /**
@@ -329,13 +331,29 @@ class TokenExchangeGrant extends AbstractGrant
         }
 
         foreach (['subject_token' => $exchange->getSubjectToken(), 'actor_token' => $exchange->getActorToken()] as $parameter => $token) {
-            if ($token?->getConfirmation() !== null) {
+            $confirmation = $token?->getConfirmation();
+
+            if ($confirmation !== null && !$this->isProvenKey($confirmation)) {
                 throw OAuthServerException::invalidRequest(
                     $parameter,
                     sprintf('The `%s` is bound to a key and cannot be exchanged', $parameter)
                 );
             }
         }
+    }
+
+    /**
+     * Whether the request has a DPoP proof made with the key the token is bound to. The new token is bound to it too.
+     *
+     * A token with another confirmation as well, such as one for mutual TLS, needs more than that.
+     *
+     * @param array<array-key, mixed> $confirmation
+     */
+    private function isProvenKey(array $confirmation): bool
+    {
+        return array_keys($confirmation) === ['jkt']
+            && is_string($confirmation['jkt'])
+            && !$this->isBoundToAnotherKey($confirmation['jkt']);
     }
 
     /**

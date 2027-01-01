@@ -182,6 +182,12 @@ final class AuthorizationServerMetadata implements JsonSerializable
             $metadata->setAuthorizationResponseIssParameterSupported();
         }
 
+        $dpopAlgorithms = $server->getDPoPProofValidator()?->getAlgorithms();
+
+        if ($dpopAlgorithms !== null) {
+            $metadata->setDpopSigningAlgValuesSupported($dpopAlgorithms);
+        }
+
         if ($server->requiresPushedAuthorizationRequests()) {
             $metadata->setRequirePushedAuthorizationRequests();
         }
@@ -484,6 +490,14 @@ final class AuthorizationServerMetadata implements JsonSerializable
     public function setClientIdMetadataDocumentSupported(bool $supported = true): self
     {
         return $this->set('client_id_metadata_document_supported', $supported);
+    }
+
+    /**
+     * @param list<string> $algorithms The algorithms accepted for DPoP proofs (RFC 9449, section 5.1)
+     */
+    public function setDpopSigningAlgValuesSupported(array $algorithms): self
+    {
+        return $this->setAdditionalMember('dpop_signing_alg_values_supported', $algorithms);
     }
 
     /**

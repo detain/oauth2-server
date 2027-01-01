@@ -28,6 +28,7 @@ use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
+use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
@@ -204,6 +205,9 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         $request = $claims->has('act')
             ? $request->withAttribute('oauth_actor', $claims->get('act'))
             : $request->withoutAttribute('oauth_actor');
+
+        // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
+        DPoPTokenBinding::check($request, $claims->get('cnf'));
 
         // Return the request with additional attributes
         $request = $request

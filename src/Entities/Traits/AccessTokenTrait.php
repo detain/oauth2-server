@@ -22,6 +22,7 @@ use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use RuntimeException;
@@ -103,6 +104,11 @@ trait AccessTokenTrait
             foreach ($this->getAuthenticationContext()?->toClaims() ?? [] as $name => $value) {
                 $builder = $builder->withClaim($name, $value);
             }
+        }
+
+        // RFC 9449, section 6.1
+        if ($this instanceof DPoPBoundTokenInterface && $this->getDPoPKeyThumbprint() !== null) {
+            $builder = $builder->withClaim('cnf', ['jkt' => $this->getDPoPKeyThumbprint()]);
         }
 
         // RFC 8693, section 4.1

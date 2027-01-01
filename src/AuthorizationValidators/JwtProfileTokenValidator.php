@@ -29,6 +29,7 @@ use Lcobucci\JWT\Validation\Validator;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
+use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use LogicException;
@@ -135,6 +136,9 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
         if ($this->accessTokenRepository->isAccessTokenRevoked($claims['jti'])) {
             throw OAuthServerException::invalidToken('Access token has been revoked');
         }
+
+        // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
+        DPoPTokenBinding::check($request, $token->claims()->get('cnf'));
 
         $request = $request
             ->withAttribute('oauth_access_token_id', $claims['jti'])

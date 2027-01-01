@@ -22,7 +22,7 @@ use LogicException;
 
 use function array_values;
 
-class AuthorizationRequest implements AuthorizationRequestInterface, AuthenticationRequirementsAwareInterface, PushedAuthorizationRequestAwareInterface, ResourceIndicatorAwareInterface
+class AuthorizationRequest implements AuthorizationRequestInterface, AuthenticationRequirementsAwareInterface, DPoPAuthorizationRequestInterface, PushedAuthorizationRequestAwareInterface, ResourceIndicatorAwareInterface
 {
     /**
      * The grant type identifier
@@ -92,6 +92,13 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
      * The request URI of a pushed authorization request
      */
     protected ?string $pushedRequestUri = null;
+
+    /**
+     * The thumbprint of the DPoP key to bind the authorization code to (if provided)
+     *
+     * @var non-empty-string|null
+     */
+    protected ?string $dpopKeyThumbprint = null;
 
     public function getGrantTypeId(): string
     {
@@ -253,5 +260,21 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
     public function setPushedRequestUri(?string $requestUri): void
     {
         $this->pushedRequestUri = $requestUri;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getDPoPKeyThumbprint(): ?string
+    {
+        return $this->dpopKeyThumbprint;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function setDPoPKeyThumbprint(string $keyThumbprint): void
+    {
+        $this->dpopKeyThumbprint = $keyThumbprint;
     }
 }

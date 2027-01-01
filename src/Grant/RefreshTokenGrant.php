@@ -56,6 +56,9 @@ class RefreshTokenGrant extends AbstractGrant
         $client = $this->validateClient($request);
         $oldRefreshToken = $this->validateOldRefreshToken($request, $client->getIdentifier());
 
+        // Checked again in case validateOldRefreshToken() has been overridden
+        $this->assertRefreshTokenKey($oldRefreshToken);
+
         $scopes = $this->validateScopes(
             $this->getRequestParameter(
                 'scope',
@@ -97,6 +100,8 @@ class RefreshTokenGrant extends AbstractGrant
         if ($authenticationContext !== null) {
             $this->assertAuthenticationContextSupport($client, $scopes, $userId);
         }
+
+        $this->assertTokenCanBeIssued($client, $scopes, $userId);
 
         // Use up the old refresh token, if the repository can do that atomically
         if (
@@ -185,6 +190,8 @@ class RefreshTokenGrant extends AbstractGrant
             throw OAuthServerException::invalidRefreshToken('Token has expired');
         }
 
+        $this->assertRefreshTokenKey($refreshTokenData);
+
         if ($this->refreshTokenRepository->isRefreshTokenRevoked($refreshTokenData['refresh_token_id']) === true) {
             $this->reportRefreshTokenReuse($refreshTokenData, $request);
 
@@ -211,6 +218,18 @@ class RefreshTokenGrant extends AbstractGrant
             $refreshTokenData['client_id'],
             isset($refreshTokenData['user_id']) ? (string) $refreshTokenData['user_id'] : null
         ));
+    }
+
+    /**
+     * @param array<string, mixed> $refreshTokenData
+     *
+     * @throws OAuthServerException
+     */
+    private function assertRefreshTokenKey(array $refreshTokenData): void
+    {
+        if ($this->isBoundToAnotherKey($refreshTokenData['dpop_jkt'] ?? null)) {
+            throw OAuthServerException::invalidRefreshToken('Token is bound to another DPoP key');
+        }
     }
 
     /**

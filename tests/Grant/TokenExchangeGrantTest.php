@@ -14,6 +14,7 @@ use Laminas\Diactoros\StreamFactory;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
@@ -33,7 +34,10 @@ use League\OAuth2\Server\TokenExchange\TokenValidatorInterface;
 use League\OAuth2\Server\TokenExchange\ValidatedToken;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\DPoPExchangedAccessTokenEntity;
+use LeagueTests\Stubs\DPoPKey;
 use LeagueTests\Stubs\ExchangedAccessTokenEntity;
+use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\TokenExchangePolicy;
@@ -243,6 +247,63 @@ class TokenExchangeGrantTest extends TestCase
         }
 
         self::fail('The request was not refused');
+    }
+
+    public function testDPoPBoundToken(): void
+    {
+        $this->entityClass = DPoPExchangedAccessTokenEntity::class;
+        $server = $this->createServer($this->createGrant());
+        $server->enableDPoP(new DPoPProofValidator(new InMemoryDPoPProofRepository(), 'https://auth.example.com'));
+        $key = new DPoPKey();
+
+        $response = $server->respondToAccessTokenRequest(
+            self::createRequest()->withHeader('DPoP', $key->createProof('POST', 'https://auth.example.com/')),
+            new Response()
+        );
+        $response = json_decode((string) $response->getBody(), true);
+
+        self::assertSame('DPoP', $response['token_type']);
+        self::assertSame(TokenType::ACCESS_TOKEN, $response['issued_token_type']);
+        self::assertSame(['jkt' => $key->getThumbprint()], self::getClaims($response)['cnf']);
+
+        // The bound token cannot be exchanged for one without a key, unless the application accepts that
+        $bound = ['subject_token' => $response['access_token']];
+        $this->persisted = [];
+        $this->assertRefused('invalid_request', $this->createGrant(), $bound);
+
+        // Nor by someone with another key
+        try {
+            $server->respondToAccessTokenRequest(
+                self::createRequest($bound)
+                    ->withHeader('DPoP', (new DPoPKey())->createProof('POST', 'https://auth.example.com/')),
+                new Response()
+            );
+            self::fail('The key was not checked');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_request', $exception->getErrorType());
+            self::assertSame([], $this->persisted);
+        }
+
+        // A proof with the same key is enough, and the new token is bound to it
+        $response = json_decode((string) $server->respondToAccessTokenRequest(
+            self::createRequest($bound)->withHeader('DPoP', $key->createProof('POST', 'https://auth.example.com/')),
+            new Response()
+        )->getBody(), true);
+
+        self::assertSame(['jkt' => $key->getThumbprint()], self::getClaims($response)['cnf']);
+
+        // Another confirmation cannot be proven this way
+        try {
+            $server->respondToAccessTokenRequest(
+                self::createRequest(['subject_token' => JwtFactory::create([
+                    'cnf' => ['jkt' => $key->getThumbprint(), 'x5t#S256' => 'certificate'],
+                ])])->withHeader('DPoP', $key->createProof('POST', 'https://auth.example.com/')),
+                new Response()
+            );
+            self::fail('The certificate was ignored');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_request', $exception->getErrorType());
+        }
     }
 
     public function testResponse(): void

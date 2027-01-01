@@ -191,10 +191,10 @@ final class TokenExchangeApproval
     }
 
     /**
-     * Accept subject and actor tokens that are bound to a key, such as DPoP or mutual TLS tokens.
+     * Accept subject and actor tokens that are bound to a key, such as DPoP or mutual TLS tokens, without a proof.
      *
-     * Nobody has proven to possess the key, and the new token is not bound to any. So somebody who stole the token,
-     * and could not use it, may get a usable one.
+     * This is not needed if the client sends a DPoP proof made with that key. Otherwise nobody has proven to possess it,
+     * and the new token is not bound to it. So somebody who stole the token, and could not use it, may get a usable one.
      */
     public function withSenderConstrainedTokensAccepted(): self
     {

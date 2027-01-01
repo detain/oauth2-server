@@ -180,6 +180,8 @@ class DeviceCodeGrant extends AbstractGrant
         $resources = $this->resolveResources($request, $client, $deviceCodeEntity->getUserIdentifier(), $finalizedScopes, $requestedResources);
         $this->setGrantedResources($responseType, $resources);
 
+        $this->assertTokenCanBeIssued($client, $finalizedScopes, $deviceCodeEntity->getUserIdentifier());
+
         // The whole request is known to be valid now, so the code can be used up
         if (
             $this->deviceCodeRepository instanceof DeviceCodeClaimRepositoryInterface

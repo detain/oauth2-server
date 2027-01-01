@@ -73,8 +73,10 @@ use function urldecode;
 /**
  * Abstract grant class.
  */
-abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterface
+abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterface, DPoPGrantTypeInterface
 {
+    use DPoPGrantTrait;
+
     protected const SCOPE_DELIMITER_STRING = ' ';
 
     protected const MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS = 10;
@@ -657,6 +659,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
+        $this->bindAccessToken($accessToken, $client);
         $this->prepareAccessToken($accessToken);
 
         if ($this->accessTokenResources !== []) {

@@ -40,11 +40,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Token exchange (RFC 8693) with the `TokenExchangeGrant`. The application decides with a `TokenExchangePolicyInterface` which tokens can be exchanged
 - `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged
 - Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
+- Opt-in support for DPoP (RFC 9449), which binds tokens to a key of the client: `AuthorizationServer::enableDPoP()` and `ResourceServer::enableDPoP()`, both with a `DPoPProofValidator`
+- `DPoPProofRepositoryInterface`, which protects DPoP proofs against replay, and the optional `DPoPNonceRepositoryInterface` for server-provided nonces
+- `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for access token entities that can be bound to a DPoP key, and `DPoPClientEntityInterface` for clients that must use DPoP
+- `invalid_dpop_proof` and `use_dpop_nonce` errors with `OAuthServerException::invalidDPoPProof()` and `OAuthServerException::useDPoPNonce()`
+- Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms
 
 ### Changed
 
 - Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both (upstream PR #1537)
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
+- `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
 
 ### Fixed
 

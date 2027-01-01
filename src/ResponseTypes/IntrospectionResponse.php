@@ -128,12 +128,16 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
             $audience = array_values($resources);
         }
 
+        // Without this a resource server would accept a bound token as a Bearer token (RFC 9449, section 6.2)
+        $confirmation = $tokenData['cnf'] ?? null;
+
         return $this->filterParams([
             // Custom access tokens may have the scopes as a string already
             'scope' => $tokenData['scope'] ?? implode(' ', (array) ($tokenData['scopes'] ?? [])),
             'client_id' => $clientId,
             'username' => $tokenData['username'] ?? null,
-            'token_type' => 'Bearer',
+            'token_type' => isset(((array) $confirmation)['jkt']) ? 'DPoP' : 'Bearer',
+            'cnf' => $confirmation,
             'exp' => $this->getTimestamp($tokenData['exp'] ?? null),
             'iat' => $this->getTimestamp($tokenData['iat'] ?? null),
             'nbf' => $this->getTimestamp($tokenData['nbf'] ?? null),

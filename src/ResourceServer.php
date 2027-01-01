@@ -16,6 +16,9 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
+use League\OAuth2\Server\AuthorizationValidators\DPoPTokenValidator;
+use League\OAuth2\Server\DPoP\DPoPChallenge;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use LogicException;
@@ -31,6 +34,12 @@ class ResourceServer
     private CryptKeyInterface $publicKey;
 
     private ?BearerChallenge $bearerChallenge = null;
+
+    private ?DPoPProofValidator $dpopProofValidator = null;
+
+    private DPoPChallenge $dpopChallenge;
+
+    private bool $dpopRequired = false;
 
     public function __construct(
         private AccessTokenRepositoryInterface $accessTokenRepository,
@@ -64,12 +73,41 @@ class ResourceServer
     public function validateAuthenticatedRequest(ServerRequestInterface $request): ServerRequestInterface
     {
         try {
-            return $this->getAuthorizationValidator()->validateAuthorization($request);
+            $validator = $this->getAuthorizationValidator();
+
+            if ($this->dpopProofValidator !== null) {
+                $validator = new DPoPTokenValidator(
+                    $validator,
+                    $this->dpopProofValidator,
+                    $this->dpopChallenge,
+                    $this->dpopRequired
+                );
+            }
+
+            return $validator->validateAuthorization($request);
         } catch (OAuthServerException $exception) {
             throw $this->bearerChallenge === null
                 ? $exception
                 : $this->addBearerChallenge($exception, $request, $this->bearerChallenge);
         }
+    }
+
+    /**
+     * Accept DPoP-bound access tokens (RFC 9449, section 7) in addition to Bearer tokens. A rejected request then gets
+     * a `WWW-Authenticate: DPoP` challenge.
+     *
+     * Without this call such tokens are rejected, because there is no proof that the client has the key.
+     *
+     * @param bool $required Whether to reject Bearer tokens
+     */
+    public function enableDPoP(
+        DPoPProofValidator $proofValidator,
+        DPoPChallenge $challenge = new DPoPChallenge(),
+        bool $required = false
+    ): void {
+        $this->dpopProofValidator = $proofValidator;
+        $this->dpopChallenge = $challenge;
+        $this->dpopRequired = $required;
     }
 
     /**
@@ -96,17 +134,44 @@ class ResourceServer
      *
      * @param list<string> $requiredScopes   All scopes the operation requires, including those the token already has
      * @param string|null  $errorDescription For developers. Printable ASCII without `"` and `\`
+     * @param ServerRequestInterface|null $request The validated request. Needed for the challenge if it used DPoP
      *
      * @throws InvalidArgumentException If the scopes are empty or malformed, or the description is malformed
      */
-    public function insufficientScope(array $requiredScopes, ?string $errorDescription = null, ?Throwable $previous = null): OAuthServerException
+    public function insufficientScope(array $requiredScopes, ?string $errorDescription = null, ?Throwable $previous = null, ?ServerRequestInterface $request = null): OAuthServerException
     {
-        return OAuthServerException::insufficientScope(
+        $exception = OAuthServerException::insufficientScope(
             $requiredScopes,
             $errorDescription,
             $this->bearerChallenge,
             $previous
         );
+
+        return $request === null ? $exception : $this->addDPoPChallenge($exception, $request, $requiredScopes);
+    }
+
+    /**
+     * Put the error in a DPoP challenge if the access token was sent with that scheme (RFC 9449, section 7.1).
+     *
+     * @param list<string>          $scopes
+     * @param array<string, string> $additionalParameters
+     */
+    private function addDPoPChallenge(
+        OAuthServerException $exception,
+        ServerRequestInterface $request,
+        array $scopes = [],
+        array $additionalParameters = []
+    ): OAuthServerException {
+        if ($this->dpopProofValidator !== null && $request->getAttribute('oauth_dpop_jkt') !== null) {
+            $exception->setDPoPChallenge(
+                $this->dpopChallenge
+                    ->withParameters($scopes, $additionalParameters)
+                    ->withAlgorithms($this->dpopProofValidator->getAlgorithms())
+                    ->withError($exception->getErrorType(), $exception->getMessage())
+            );
+        }
+
+        return $exception;
     }
 
     private function addBearerChallenge(OAuthServerException $exception, ServerRequestInterface $request, BearerChallenge $challenge): OAuthServerException
@@ -121,7 +186,13 @@ class ResourceServer
             && $exception->getHttpStatusCode() === 401
             && $this->hasBearerToken($request)
         ) {
-            return OAuthServerException::invalidToken($exception->getHint(), $challenge, $exception);
+            $invalidToken = OAuthServerException::invalidToken($exception->getHint(), $challenge, $exception);
+
+            if ($exception->getDPoPChallenge() !== null) {
+                $invalidToken->setDPoPChallenge($exception->getDPoPChallenge());
+            }
+
+            return $invalidToken;
         }
 
         $exception->setBearerChallenge($exception->getBearerChallenge()?->withDefaults($challenge) ?? $challenge);
@@ -178,10 +249,14 @@ class ResourceServer
 
         // The age is unknown if the time is in the future, and it would count as recent for too long
         if (!$requirements->isMetBy($context) || ($maxAge !== null && $authTime > $now + $leeway)) {
-            throw OAuthServerException::insufficientUserAuthentication(
-                $requirements,
-                $errorDescription,
-                $this->bearerChallenge
+            throw $this->addDPoPChallenge(
+                OAuthServerException::insufficientUserAuthentication(
+                    $requirements,
+                    $errorDescription,
+                    $this->bearerChallenge
+                ),
+                $request,
+                additionalParameters: $requirements->toChallengeParameters()
             );
         }
     }
