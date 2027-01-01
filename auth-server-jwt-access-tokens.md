@@ -1,0 +1,123 @@
+---
+layout: default
+title: JWT profile access tokens
+permalink: /authorization-server/jwt-access-tokens/
+---
+
+# JWT profile access tokens
+
+_This page describes the unreleased version of this fork._
+
+The default access tokens of this library are JWTs, but they use a format of their own: `aud` is the client identifier, there is no issuer and the scopes are a list in `scopes`. [RFC 9068](https://tools.ietf.org/html/rfc9068) defines a standard format that other resource servers understand too. It tells who issued the token and which API it is for, and it keeps other JWTs, such as ID tokens, from being used as access tokens.
+
+The standard format is opt-in. **Switch the authorization server and all resource servers together**, because each validator rejects the tokens of the other format.
+
+## Issuing the tokens
+
+Use `JwtProfileAccessTokenTrait` instead of `AccessTokenTrait`:
+
+~~~ php
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
+use League\OAuth2\Server\Entities\Traits\EntityTrait;
+use League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait;
+use League\OAuth2\Server\Entities\Traits\ResourceRestrictedTokenTrait;
+use League\OAuth2\Server\Entities\Traits\TokenEntityTrait;
+
+class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestrictedTokenInterface
+{
+    use EntityTrait;
+    use JwtProfileAccessTokenTrait;
+    use ResourceRestrictedTokenTrait;
+    use TokenEntityTrait;
+}
+~~~
+
+`ResourceRestrictedTokenInterface` is only needed if clients send the `resource` parameter, see [Resource indicators](/authorization-server/resource-indicators/). The requested resources then become the `aud` claim.
+
+Set the issuer and the default audience in your [access token repository](/access-token-repository-interface/):
+
+~~~ php
+public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, string|null $userIdentifier = null): AccessTokenEntityInterface
+{
+    $accessToken = new AccessTokenEntity();
+    $accessToken->setIssuer('https://as.example.com');
+    $accessToken->setDefaultAudience('https://api.example.com/v1');
+    $accessToken->setClient($clientEntity);
+
+    foreach ($scopes as $scope) {
+        $accessToken->addScope($scope);
+    }
+
+    if ($userIdentifier !== null) {
+        $accessToken->setUserIdentifier($userIdentifier);
+    }
+
+    return $accessToken;
+}
+~~~
+
+* `setIssuer(string $issuer)` - required. Use the same issuer as in the [server metadata](/authorization-server/metadata/)
+* `setDefaultAudience(string ...$audience)` - the API(s) a token is for if the client did not ask for a resource. Required, unless every token is bound to a resource
+* `setKeyId(?string $keyId)` - optional, adds a `kid` header
+
+If the issuer or the audience is missing, a `LogicException` is thrown when the token is created. The client identifier is never used as the audience.
+
+The payload of an issued token looks like this, and the header has `"typ": "at+jwt"`:
+
+~~~ json
+{
+  "iss": "https://as.example.com",
+  "aud": "https://api.example.com/v1",
+  "sub": "user-1",
+  "jti": "3f0a...",
+  "iat": 1798761600,
+  "exp": 1798765200,
+  "client_id": "client-1",
+  "scope": "files:read files:write"
+}
+~~~
+
+`aud` is a list if there is more than one audience. Every resource server in that list accepts the token.
+
+### Changing the claims
+
+You can override these methods in your entity:
+
+* `getExtraClaims(): array` (protected) - add claims such as `auth_time` or `roles`. Registered JWT claims, `client_id` and `scope` are refused with a `LogicException`
+* `getAudience(): array` (public) - choose the audience yourself
+* `getSubjectIdentifier(): string` (protected) - change `sub`. By default it is the user identifier, or the client identifier if there is no user
+
+Make sure that a client identifier can never be equal to a user identifier. A resource server can't tell them apart by `sub`.
+
+## Validating the tokens
+
+Pass a `JwtProfileTokenValidator` as the third argument of the resource server:
+
+~~~ php
+use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
+use League\OAuth2\Server\ResourceServer;
+
+$server = new ResourceServer(
+    $accessTokenRepository,
+    $publicKeyPath,
+    new JwtProfileTokenValidator(
+        $accessTokenRepository,
+        $publicKeyPath,
+        'https://as.example.com',     // the issuer to accept
+        'https://api.example.com/v1', // the identifier of this resource server
+        new \DateInterval('PT30S')    // optional tolerance for clock differences
+    )
+);
+~~~
+
+The validator uses the public key that you give it here, not the one of the `ResourceServer`. It checks the token type, the RS256 signature, `iss`, `aud`, the dates, the required claims and whether the token has been revoked. A token that fails is rejected with `invalid_token`.
+
+The request gets the same attributes as [before](/resource-server/securing-your-api/), plus `oauth_audience` with the audience as an array. Extra claims are not added to the request.
+
+## What can go wrong
+
+* The issuer and the resource identifier are compared as exact strings, including a trailing slash.
+* `BearerTokenValidator` rejects these tokens with the hint "Access token must be validated with JwtProfileTokenValidator". You have not set the validator then.
+* Tokens in the old format are rejected by `JwtProfileTokenValidator`. Clients have to refresh them after the switch.
+* The library does not publish your public key as a JWKS document, and the validator knows one key and ignores `kid`.
