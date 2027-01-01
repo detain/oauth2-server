@@ -31,13 +31,15 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
+use SensitiveParameter;
 
 use function date_default_timezone_get;
 use function in_array;
+use function is_string;
 use function preg_replace;
 use function trim;
 
-class BearerTokenValidator implements AuthorizationValidatorInterface
+class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTokenValidatorInterface
 {
     use CryptTrait;
 
@@ -125,21 +127,16 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
     }
 
     /**
-     * {@inheritdoc}
+     * Parse the JWT, verify its signature and validity period, and return it.
+     *
+     * @param non-empty-string $jwt
+     *
+     * @throws OAuthServerException
      */
-    public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
-    {
-        if ($request->hasHeader('authorization') === false) {
-            throw OAuthServerException::accessDenied('Missing "Authorization" header');
-        }
-
-        $header = $request->getHeader('authorization');
-        $jwt = trim((string) preg_replace('/^\s*Bearer\s/i', '', $header[0]));
-
-        if ($jwt === '') {
-            throw OAuthServerException::accessDenied('Missing "Bearer" token');
-        }
-
+    private function parseVerifiedToken(
+        #[SensitiveParameter]
+        string $jwt
+    ): UnencryptedToken {
         try {
             // Attempt to parse the JWT
             $token = $this->jwtConfiguration->parser()->parse($jwt);
@@ -159,6 +156,49 @@ class BearerTokenValidator implements AuthorizationValidatorInterface
             throw OAuthServerException::accessDenied('Access token is not an instance of UnencryptedToken');
         }
 
+        return $token;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validateBearerToken(
+        ServerRequestInterface $request,
+        #[SensitiveParameter]
+        string $token
+    ): array {
+        $claims = $this->parseVerifiedToken($token)->claims();
+        $tokenId = $claims->get('jti');
+
+        // Other JWTs may be signed with the same key, e.g. an OpenID Connect ID token
+        if (!is_string($tokenId)) {
+            throw OAuthServerException::accessDenied('Access token has no identifier');
+        }
+
+        if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
+            throw OAuthServerException::accessDenied('Access token has been revoked');
+        }
+
+        return $claims->all();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+    {
+        if ($request->hasHeader('authorization') === false) {
+            throw OAuthServerException::accessDenied('Missing "Authorization" header');
+        }
+
+        $header = $request->getHeader('authorization');
+        $jwt = trim((string) preg_replace('/^\s*Bearer\s/i', '', $header[0]));
+
+        if ($jwt === '') {
+            throw OAuthServerException::accessDenied('Missing "Bearer" token');
+        }
+
+        $token = $this->parseVerifiedToken($jwt);
         $claims = $token->claims();
 
         // Check if token has been revoked

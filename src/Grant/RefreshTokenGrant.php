@@ -30,8 +30,6 @@ use SensitiveParameter;
 use function array_key_exists;
 use function implode;
 use function in_array;
-use function is_array;
-use function json_decode;
 
 /**
  * Refresh token grant.
@@ -165,15 +163,7 @@ class RefreshTokenGrant extends AbstractGrant
             throw OAuthServerException::invalidRefreshToken('Cannot decrypt the refresh token', $e);
         }
 
-        $refreshTokenData = json_decode($refreshToken, true);
-
-        if (
-            !is_array($refreshTokenData)
-            || !isset($refreshTokenData['client_id'], $refreshTokenData['refresh_token_id'], $refreshTokenData['access_token_id'], $refreshTokenData['scopes'], $refreshTokenData['expire_time'])
-            || !array_key_exists('user_id', $refreshTokenData)
-        ) {
-            throw OAuthServerException::invalidRefreshToken('Refresh token malformed');
-        }
+        $refreshTokenData = $this->decodeRefreshTokenPayload($refreshToken);
 
         if ($refreshTokenData['client_id'] !== $clientId) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::REFRESH_TOKEN_CLIENT_FAILED, $request));

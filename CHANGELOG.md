@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Support for RFC 8707 resource indicators in all grants. Requests with a `resource` parameter now require an access token entity that implements `ResourceRestrictedTokenInterface`; the parameter used to be ignored
 - `RequestAccessTokenResourcesEvent` to restrict, default or deny the requested resources
 - `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server
+- Token revocation (RFC 7009) and token introspection (RFC 7662) through the new `TokenServer` class
+- `BearerTokenValidatorInterface`, implemented by `BearerTokenValidator`, to validate an access token without a request header
 
 ### Changed
 
@@ -42,6 +44,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
+- A refresh token request with an encrypted payload that is not a refresh token, such as an authorization code, is now rejected with `invalid_grant` instead of causing PHP warnings and errors
 
 ## [9.5.0] - 2026-11-20
 

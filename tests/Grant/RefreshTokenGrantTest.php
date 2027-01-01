@@ -540,7 +540,7 @@ class RefreshTokenGrantTest extends TestCase
         $grant->setEncryptionKey($this->cryptStub->getKey());
         $grant->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
 
-        // an authorization code is encrypted with the same key, so it decrypts but has no refresh_token_id
+        // An authorization code is encrypted with the same key, so it decrypts but has no refresh_token_id
         $authCode = json_encode(
             [
                 'client_id'    => 'foo',
