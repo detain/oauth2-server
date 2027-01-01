@@ -46,6 +46,8 @@ To change the identifiers of all codes and tokens that a grant issues, you can i
 If the identifier already exists, throw `UniqueTokenIdentifierConstraintViolationException` in the `persistNew...()` method of the repository:
 
 ~~~ php
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+
 public function persistNewAccessToken(AccessTokenEntityInterface $accessTokenEntity): void
 {
     try {

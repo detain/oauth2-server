@@ -64,6 +64,9 @@ $server->enablePushedAuthorizationRequests(
 Then add the endpoint:
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 $app->post('/par', function (ServerRequestInterface $request, ResponseInterface $response) use ($server) {
 
     try {

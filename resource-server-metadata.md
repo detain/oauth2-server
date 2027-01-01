@@ -24,6 +24,9 @@ $metadata = (new ProtectedResourceMetadata('https://api.example.com/v1'))
 Serve it at the well-known URL of the resource. The well-known part goes between the host and the path, and the endpoint must be reachable without an access token:
 
 ~~~ php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
 // ProtectedResourceMetadata::getWellKnownUrl('https://api.example.com/v1') returns
 // https://api.example.com/.well-known/oauth-protected-resource/v1
 $app->get('/.well-known/oauth-protected-resource/v1', function (ServerRequestInterface $request, ResponseInterface $response) use ($metadata) {
