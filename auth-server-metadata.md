@@ -64,7 +64,10 @@ AuthorizationServerMetadata::getWellKnownUrl('https://as.example.com/tenant1');
 * `grant_types_supported` - the identifiers of the enabled grants, including custom ones
 * `response_types_supported` and `response_modes_supported` - from the authorization code and implicit grants
 * `code_challenge_methods_supported` - the PKCE methods that the authorization code grant accepts
-* `token_endpoint_auth_methods_supported` - `client_secret_basic` and `client_secret_post`, plus `none` if the authorization code, device code, password or refresh token grant is enabled
+* `token_endpoint_auth_methods_supported` - `client_secret_basic` and `client_secret_post`, plus `none` if the authorization code, device code, password or refresh token grant is enabled, and `private_key_jwt` if you set a [validator for client assertions](/authorization-server/client-authentication/#private_key_jwt)
+* `token_endpoint_auth_signing_alg_values_supported` - the algorithms of that validator
+* `dpop_signing_alg_values_supported` - if [DPoP](/authorization-server/dpop/) is enabled
+* `require_pushed_authorization_requests` - if you called [`requirePushedAuthorizationRequests()`](/authorization-server/pushed-authorization-requests/#requiring-it)
 * `authorization_response_iss_parameter_supported` - if [`setIssuer()`](/security-hardening/#issuer-identification) was called on every enabled grant that uses the authorization endpoint
 
 Call `setTokenEndpointAuthMethodsSupported()` if you have no public clients, or if a custom grant authenticates clients in another way.
@@ -85,13 +88,17 @@ $metadata
 
 **Set the authentication methods together with the revocation endpoint.** If `revocation_endpoint_auth_methods_supported` is missing, clients assume that only `client_secret_basic` is accepted. Include `none` if public clients may revoke their tokens. The introspection endpoint does not accept public clients, so don't list `none` there.
 
+If these endpoints accept `private_key_jwt` too, add it to both lists, and set the algorithms with `setRevocationEndpointAuthSigningAlgValuesSupported()` and `setIntrospectionEndpointAuthSigningAlgValuesSupported()`.
+
+If you use [pushed authorization requests](/authorization-server/pushed-authorization-requests/) or [step-up authentication](/authorization-server/step-up-authentication/), publish them with `setPushedAuthorizationRequestEndpoint()` and `setAcrValuesSupported()`.
+
 There are also setters for `device_authorization_endpoint`, `jwks_uri`, `registration_endpoint`, `protected_resources` and the remaining members of RFC 8414. They only publish a value, they do not add the feature to the server. `setAdditionalMember()` sets members from other specifications.
 
-If you enable the device code grant, remember to call `setDeviceAuthorizationEndpoint()`. The library does not check this.
+If you enable the device code grant or pushed authorization requests, remember to set the endpoint. The library does not check this.
 
 ## What can go wrong
 
 * Clients compare the issuer character by character, so `https://as.example.com` and `https://as.example.com/` are two different issuers. Use the same string everywhere.
-* `fromAuthorizationServer()` throws a `LogicException` if no grant is enabled, or if a grant was given another issuer with `setIssuer()`.
+* `fromAuthorizationServer()` throws a `LogicException` if no grant is enabled, or if a grant or the validator for client assertions was given another issuer.
 * Setters throw an `InvalidArgumentException` for invalid values. Endpoints and the issuer have to be `https` URLs.
 * `generateHttpResponse()` and `toArray()` throw a `LogicException` if the document is incomplete, for example if the token endpoint is missing.

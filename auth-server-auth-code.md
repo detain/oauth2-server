@@ -24,6 +24,10 @@ The client will redirect the user to the authorization server with the following
 * `code_challenge` with the [PKCE](https://tools.ietf.org/html/rfc7636) code challenge. This parameter is required for public clients, and for all clients if you call [`requireCodeChallengeForAllClients()`](/security-hardening/)
 * `code_challenge_method` with the value `S256`. If this parameter is not sent, `plain` is used.
 * `resource` with the URI of the API that the token is for. This parameter is optional, see [Resource indicators](/authorization-server/resource-indicators/).
+* `acr_values` and `max_age` to ask for a certain or a recent login. They are optional and have to be enabled, see [Step-up authentication](/authorization-server/step-up-authentication/).
+* `dpop_jkt` to bind the code to a key of the client. It is optional and has to be enabled, see [DPoP](/authorization-server/dpop/).
+
+The client can also send these parameters to the authorization server directly and only put a reference in the URL, see [Pushed authorization requests](/authorization-server/pushed-authorization-requests/).
 
 All of these parameters will be validated by the authorization server.
 
@@ -43,7 +47,7 @@ The client will now send a POST request to the authorization server with the fol
 
 * `grant_type` with the value of `authorization_code`
 * `client_id` with the client identifier
-* `client_secret` with the client secret
+* `client_secret` with the client secret, unless the client uses [another way to authenticate](/authorization-server/client-authentication/)
 * `redirect_uri` must be identical to the `redirect_uri` parameter included in Part One. If no `redirect_uri` parameter was included in Part One, this parameter should be omitted.
 * `code` with the authorization code from the query string
 * `code_verifier` with the PKCE code verifier, if a `code_challenge` was sent in Part One
@@ -53,11 +57,11 @@ Note that you need to decode the `code` query string first. You can do that with
 
 The authorization server will respond with a JSON object containing the following properties:
 
-* `token_type` with the value `Bearer`
+* `token_type` with the value `Bearer`, or `DPoP` if the token is bound to a [key of the client](/authorization-server/dpop/)
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a JWT signed with the authorization server's private key
 * `scope` a space-delimited list of the scopes of the access token. It can differ from the requested scopes, and is left out if the token has none
-* `refresh_token` an encrypted payload that can be used to refresh the access token when it expires.
+* `refresh_token` an encrypted payload that can be used to refresh the access token when it expires. [You can decide](/authorization-server/refresh-token-grant/#who-gets-a-refresh-token) whether the client gets one.
 
 An authorization code can only be used once. To enforce that for requests at the same moment too, and to react when a code is used again, see [Security hardening](/security-hardening/#atomic-single-use).
 

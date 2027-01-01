@@ -33,7 +33,7 @@ $server->getEmitter()->addListener(
 );
 ~~~
 
-This event is emitted when a client fails to authenticate. You might wish to listen to this event in order to ban clients that fail to authenticate after `n` number of attempts.
+This event is emitted when a client fails to authenticate. In the unreleased version of this fork that includes a confidential client that sends no secret, and a [client assertion](/authorization-server/client-authentication/#private_key_jwt) that is not accepted. You might wish to listen to this event in order to ban clients that fail to authenticate after `n` number of attempts.
 
 You can retrieve the request object that was used by calling `getRequest()` on the event object passed into your callable.
 
@@ -68,6 +68,8 @@ $server->getEmitter()->addListener(
 ~~~
 
 This event is emitted when an access token has been issued and stored. The implicit grant does not emit it.
+
+The [token exchange grant](/authorization-server/token-exchange-grant/#logging-and-revocation) emits it with a `\League\OAuth2\Server\TokenExchange\TokenExchangedEvent`, which also has the tokens that were exchanged.
 
 ## refresh_token.issued
 

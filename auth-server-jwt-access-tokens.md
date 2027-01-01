@@ -84,11 +84,15 @@ The payload of an issued token looks like this, and the header has `"typ": "at+j
 
 You can override these methods in your entity:
 
-* `getExtraClaims(): array` (protected) - add claims such as `auth_time` or `roles`. Registered JWT claims, `client_id` and `scope` are refused with a `LogicException`
+* `getExtraClaims(): array` (protected) - add claims such as `roles`. Claims that the library sets itself are refused with a `LogicException`: the registered JWT claims, `client_id`, `scope` and `act`, and also `cnf`, `acr` and `auth_time` if the token has them
 * `getAudience(): array` (public) - choose the audience yourself
 * `getSubjectIdentifier(): string` (protected) - change `sub`. By default it is the user identifier, or the client identifier if there is no user
 
 Make sure that a client identifier can never be equal to a user identifier. A resource server can't tell them apart by `sub`.
+
+### Signing key
+
+The tokens are signed with RS256 or ES256, ES384 or ES512, depending on your [key](/installation/#which-keys-are-supported). RFC 9068 requires every resource server to support RS256 only. Before you use an EC key, check that all of yours can verify its signatures.
 
 ## Validating the tokens
 
@@ -111,9 +115,9 @@ $server = new ResourceServer(
 );
 ~~~
 
-The validator uses the public key that you give it here, not the one of the `ResourceServer`. It checks the token type, the RS256 signature, `iss`, `aud`, the dates, the required claims and whether the token has been revoked. A token that fails is rejected with `invalid_token`.
+The validator uses the public key that you give it here, not the one of the `ResourceServer`. It checks the token type, the signature, `iss`, `aud`, the dates, the required claims and whether the token has been revoked. A token that fails is rejected with `invalid_token`.
 
-The request gets the same attributes as [before](/resource-server/securing-your-api/), plus `oauth_audience` with the audience as an array. Extra claims are not added to the request.
+The request gets the same attributes as [before](/resource-server/securing-your-api/), plus `oauth_audience` with the audience as an array. Claims from `getExtraClaims()` are not added to the request.
 
 ## What can go wrong
 

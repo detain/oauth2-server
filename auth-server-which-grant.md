@@ -31,6 +31,8 @@ If you are authorizing a machine to access resources and you don't require the p
 
 If you require the permission of a user to access resources you need to determine the client type.
 
+If an API has to call another API for the user whose access token it received, use the [token exchange grant](/authorization-server/token-exchange-grant/) (unreleased version of this fork).
+
 ### Client Type?
 
 Depending on whether or not the client is capable of keeping a secret you can determine which grant the client should use.

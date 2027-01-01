@@ -32,7 +32,7 @@ $tokenServer->setEmitter($server->getEmitter());
 
 Use a `Key` object and not a string as the [encryption key](/security-hardening/#encryption-key), because both endpoints try to decrypt whatever they are sent.
 
-Clients authenticate as they do for the token endpoint. Your client repository's `validateClient()` is called with `null` as the grant type.
+[Clients authenticate](/authorization-server/client-authentication/) as they do for the token endpoint. Your client repository's `validateClient()` is called with `null` as the grant type. If clients sign JWTs instead of using a secret, call `setClientAssertionValidator()` here too, with the same validator as for the authorization server.
 
 ## Revocation
 
@@ -105,7 +105,9 @@ The response for an active access token looks like this:
 }
 ~~~
 
-`aud` has the [resources](/authorization-server/resource-indicators/) of the token. For a default access token without resources it is the client identifier. To add members, override `getExtraParams()` of `IntrospectionResponse` and pass your class to `setResponseType()` of the handler.
+`aud` has the [resources](/authorization-server/resource-indicators/) of the token. For a default access token without resources it is the client identifier. If the token has them, the response also contains `acr`, `auth_time`, `act` and `may_act`. To add members, override `getExtraParams()` of `IntrospectionResponse` and pass your class to `setResponseType()` of the handler.
+
+**A token that is bound to a [DPoP](/authorization-server/dpop/) key has the `token_type` `DPoP` and a `cnf` member.** The resource server then has to check the proof of the request. It must not accept such a token as a Bearer token. In a custom validator, pass `cnf` to [`DPoPTokenBinding::check()`](/authorization-server/dpop/#opaque-tokens-and-custom-validators).
 
 ### Who may introspect a token
 
@@ -139,7 +141,7 @@ Introspecting a refresh token calls `isRefreshTokenRevoked()` of your repository
 
 ## Opaque access tokens
 
-If your access token entity does not return a JWT, implement `League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface` and set it on both handlers with `setBearerTokenValidator()`. Its `validateBearerToken()` method returns the claims of the token, at least `jti` and `client_id`. It throws an `OAuthServerException` if the token is not valid.
+If your access token entity does not return a JWT, implement `League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface` and set it on both handlers with `setBearerTokenValidator()`. Its `validateBearerToken()` method returns the claims of the token, at least `jti` and `client_id`. If the token is bound to a key, it also has to return `cnf`. It throws an `OAuthServerException` if the token is not valid.
 
 For the revocation handler, use a validator that also accepts expired tokens. Otherwise an expired token is not revoked, although the client is told that it is.
 

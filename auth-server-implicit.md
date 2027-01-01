@@ -28,12 +28,14 @@ All of these parameters will be validated by the authorization server.
 
 The user will then be asked to login to the authorization server and approve the client.
 
-If the user approves the client they will be redirected back to the authorization server with the following parameters in the query string:
+If the user approves the client they will be redirected back to the client with the following parameters:
 
 * `token_type` with the value `Bearer`
 * `expires_in` with an integer representing the TTL of the access token
 * `access_token` a JWT signed with the authorization server's private key
 * `state` with the state parameter sent in the original request. You should compare this value with the value stored in the user's session to ensure the authorization code obtained is in response to requests made by this client rather than another client application.
+
+The parameters are in the fragment of the redirect URI, after the `#`. The second argument of `ImplicitGrant`, which used to change that, is deprecated. In the unreleased version of this fork, anything but `#` throws a `LogicException`, because access tokens in the query string end up in log files.
 
 ****Note**** this grant does <u>not</u> return a refresh token.
 

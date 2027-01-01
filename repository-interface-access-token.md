@@ -16,12 +16,17 @@ This method should return an implementation of `\League\OAuth2\Server\Entities\A
 
 The library does not set the client, the scopes and the user identifier on the entity. Do that here, with the arguments of this method.
 
-Don't store the token here but in `persistNewAccessToken()`. In the unreleased version of this fork, this method is also called to check whether the entity supports [resource indicators](/authorization-server/resource-indicators/), and that token is never used.
+Don't store the token here but in `persistNewAccessToken()`. In the unreleased version of this fork, this method is also called to check whether the entity supports a feature such as [resource indicators](/authorization-server/resource-indicators/), and that token is never used.
 
-The unreleased version of this fork has two optional additions:
+The unreleased version of this fork has optional additions for the entity:
 
 * `League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait` can replace `AccessTokenTrait` to issue standard [JWT profile access tokens](/authorization-server/jwt-access-tokens/)
 * `League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface` and `ResourceRestrictedTokenTrait` are required if clients send the `resource` parameter, see [Resource indicators](/authorization-server/resource-indicators/)
+* `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for tokens that are bound to a key of the client, see [DPoP](/authorization-server/dpop/)
+* `AuthenticationContextAwareInterface` and `AuthenticationContextAwareTrait` for the `acr` and `auth_time` claims, see [Step-up authentication](/authorization-server/step-up-authentication/)
+* `DelegatedTokenInterface` and `DelegatedTokenTrait` for the `act` claim, see [Token exchange grant](/authorization-server/token-exchange-grant/)
+
+They can be combined. The interfaces are in `League\OAuth2\Server\Entities`, and the traits in `League\OAuth2\Server\Entities\Traits`.
 
 To add your own claims to the default access tokens, see [Custom claims](/resource-server/securing-your-api/#custom-claims).
 
@@ -31,7 +36,7 @@ When a new access token is created this method will be called. You don't have to
 
 The access token entity passed in has a number of methods you can call which contain data worth saving to a database:
 
-* `getIdentifier() : string` this is randomly generated unique identifier (of 80+ characters in length) for the access token.
+* `getIdentifier() : string` this is randomly generated unique identifier (of 80+ characters in length) for the access token. You can [change its format](/authorization-server/custom-token-identifier-generator/).
 * `getExpiryDateTime() :  \DateTimeImmutable` the expiry date and time of the access token.
 * `getUserIdentifier() : string|null` the user identifier represented by the access token. 
 * `getScopes() : ScopeEntityInterface[]` an array of scope entities
