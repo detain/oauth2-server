@@ -43,6 +43,8 @@ If the client is a web application that has runs entirely on the front end (e.g.
 
 Third party native applications should use the [authorization code grant](/authorization-server/auth-code-grant/) (via the native browser, not an embedded browser - e.g. for iOS push the user to Safari or use [SFSafariViewController](https://developer.apple.com/library/ios/documentation/SafariServices/Reference/SFSafariViewController_Ref/), <u>don't</u> use an embedded [WKWebView](https://developer.apple.com/library/ios/documentation/WebKit/Reference/WKWebView_Ref/)).
 
+If the client runs on a device without a browser or a good way to type, such as a television or a command line tool, you should implement the [device code grant](/authorization-server/device-code-grant/).
+
 ## Legacy Grants
 
 The _Password Grant_ and _Implicit Grant_ are not included in our recommendation diagram as these grants have several drawbacks and/or are no longer considered to be best practice.

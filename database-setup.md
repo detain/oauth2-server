@@ -99,7 +99,7 @@ Codes, refresh tokens, proofs and assertions may only be used once. If two reque
 | --- | --- |
 | [`claimAuthCode()`](/security-hardening/#atomic-single-use) | `UPDATE auth_codes SET revoked = 1 WHERE id = ? AND revoked = 0` |
 | [`claimRefreshToken()`](/security-hardening/#atomic-single-use) | `UPDATE refresh_tokens SET revoked = 1 WHERE id = ? AND revoked = 0` |
-| [`claimDeviceCode()`](/security-hardening/#device-codes) | `UPDATE device_codes SET revoked = 1 WHERE id = ? AND revoked = 0` |
+| [`claimDeviceCode()`](/authorization-server/device-code-grant/#the-entity-and-the-repository) | `UPDATE device_codes SET revoked = 1 WHERE id = ? AND revoked = 0` |
 | [`claimProof()`](/authorization-server/dpop/#remembering-used-proofs) | `INSERT INTO dpop_proofs (id, expires_at) VALUES (?, ?)` |
 | [`claimClientAssertion()`](/authorization-server/client-authentication/#private_key_jwt) | `INSERT INTO client_assertions (id, expires_at) VALUES (?, ?)` |
 | [`claimPushedAuthorizationRequest()`](/authorization-server/pushed-authorization-requests/#storing-the-requests) | `DELETE FROM pushed_authorization_requests WHERE reference = ?` |
@@ -123,4 +123,4 @@ Somebody who can read the tables can't use the identifiers of authorization code
 There are two exceptions:
 
 * **Opaque access tokens.** If the client gets the identifier itself, store only a hash of it, such as `hash('sha256', $token)`.
-* **Device codes.** The client gets the identifier as it is, so a row that is not yet used or expired is a credential. Keep them short-lived.
+* **Device codes.** The client gets the identifier as it is, so a row that is not yet used or expired is a credential. Keep them short-lived, see [Device code grant](/authorization-server/device-code-grant/#what-can-go-wrong).

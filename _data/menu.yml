@@ -18,6 +18,7 @@ Authorization Server:
   "Authorization Code Grant": "/authorization-server/auth-code-grant/"
   "Implicit Grant": "/authorization-server/implicit-grant/"
   "Refresh Token Grant": "/authorization-server/refresh-token-grant/"
+  "Device Code Grant": "/authorization-server/device-code-grant/"
   "Token Exchange Grant": "/authorization-server/token-exchange-grant/"
   "Creating Custom Grants": "/authorization-server/custom-grants/"
   "Client Authentication": "/authorization-server/client-authentication/"
