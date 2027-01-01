@@ -12,10 +12,11 @@ This library uses key cryptography in order to encrypt and decrypt, as well as v
 
 The following versions of PHP are supported:
 
-* PHP 8.1
 * PHP 8.2
 * PHP 8.3
 * PHP 8.4
+* PHP 8.5
+* PHP 8.6
 
 The `openssl` and `json` extensions are also required.
 

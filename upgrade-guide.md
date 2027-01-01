@@ -6,6 +6,51 @@ permalink: /upgrade-guide/
 
 # Upgrade Guide
 
+## 9.x &rarr; unreleased
+
+This section describes the unreleased version of this fork. Most new features are opt-in, see [Supported RFCs and PSRs](/supported-standards/). The following changes can affect an existing application.
+
+### Refresh Token Entity Interface
+
+`RefreshTokenEntityInterface` has two new methods:
+
+- `setScopeIdentifiers(array $scopeIdentifiers): void`
+- `getScopeIdentifiers(): array`
+
+`RefreshTokenTrait` implements both. If your entity does not use the trait, you have to add them.
+
+Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. Previously the new refresh token had the scopes of the new access token. If you have a custom response type that builds its own refresh token payload, take `scopes` from `getScopeIdentifiers()` of the refresh token instead of from the access token.
+
+### The `resource` parameter
+
+Requests with a `resource` parameter ([RFC 8707](https://tools.ietf.org/html/rfc8707)) used to be handled as if the parameter was not there. Now the access token is bound to the resource, which needs an access token entity that implements `ResourceRestrictedTokenInterface`. **If yours does not, such a request fails with a `LogicException`.** Some clients, such as MCP clients, always send the parameter, so add the interface when you upgrade:
+
+```patch
+- class AccessTokenEntity implements AccessTokenEntityInterface
++ class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestrictedTokenInterface
+  {
+      use AccessTokenTrait, EntityTrait, TokenEntityTrait;
++     use ResourceRestrictedTokenTrait;
+  }
+```
+
+Every well-formed URI is accepted as a resource until you add a listener. See [Resource indicators](/authorization-server/resource-indicators/), also for custom response types.
+
+### Errors of the Authorization Endpoint
+
+If no grant can handle the `response_type` of an authorization request, the error is now `unsupported_response_type` (code 15). Previously it was `unsupported_grant_type` (code 2). A missing `client_id` is now reported as `invalid_request`, and no longer as `unsupported_grant_type`.
+
+PKCE errors in authorization requests, such as a missing code challenge, now have the redirect URI of the client, so `generateHttpResponse()` redirects the user back to the client. Previously it returned a 400 response.
+
+### Other Changes to Existing Behaviour
+
+- Token responses include a `scope` parameter if the access token has scopes.
+- Confidential clients have to authenticate on the device authorization endpoint.
+- `isAuthCodeRevoked()` is called after the client, the redirect URI and the code verifier have been checked. Previously it was called before.
+- Spaces at the start and end of the `password` and `state` parameters are preserved.
+- A refresh token with a malformed payload is refused with `invalid_grant`. Previously it caused a `TypeError`.
+- A `LogicException` from your repositories during a code exchange is no longer reported as an `invalid_request` error about decrypting the code.
+
 ## 7.x.x &rarr; 8.x.x
 
 Version `8.x.x` requires PHP 7.1.0 or higher. This is a major release so contains some breaking changes from version
