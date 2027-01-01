@@ -22,13 +22,24 @@ Out of the box it supports the following grants:
 * Refresh grant
 * Device authorization grant
 
-The following RFCs are implemented:
+The following RFCs are implemented. See [Supported RFCs and PSRs](/supported-standards/) for what is covered and how to enable it.
 
 * [RFC6749 "OAuth 2.0"](https://tools.ietf.org/html/rfc6749)
-* [RFC6750 " The OAuth 2.0 Authorization Framework: Bearer Token Usage"](https://tools.ietf.org/html/rfc6750)
+* [RFC6750 "The OAuth 2.0 Authorization Framework: Bearer Token Usage"](https://tools.ietf.org/html/rfc6750)
 * [RFC7519 "JSON Web Token (JWT)"](https://tools.ietf.org/html/rfc7519)
 * [RFC7636 "Proof Key for Code Exchange by OAuth Public Clients"](https://tools.ietf.org/html/rfc7636)
-* [RFC8628 "OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628)
+* [RFC8628 "OAuth 2.0 Device Authorization Grant"](https://tools.ietf.org/html/rfc8628)
+
+The unreleased version of this fork adds:
+
+* [RFC7009 "OAuth 2.0 Token Revocation"](https://tools.ietf.org/html/rfc7009)
+* [RFC7662 "OAuth 2.0 Token Introspection"](https://tools.ietf.org/html/rfc7662)
+* [RFC8414 "OAuth 2.0 Authorization Server Metadata"](https://tools.ietf.org/html/rfc8414)
+* [RFC8707 "Resource Indicators for OAuth 2.0"](https://tools.ietf.org/html/rfc8707)
+* [RFC9068 "JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens"](https://tools.ietf.org/html/rfc9068)
+* [RFC9207 "OAuth 2.0 Authorization Server Issuer Identification"](https://tools.ietf.org/html/rfc9207)
+* [RFC9700 "Best Current Practice for OAuth 2.0 Security"](https://www.rfc-editor.org/rfc/rfc9700) (authorization server measures, some of them opt-in)
+* [RFC9728 "OAuth 2.0 Protected Resource Metadata"](https://tools.ietf.org/html/rfc9728)
 
 <!--
 You can also easily make your own [custom grants]().

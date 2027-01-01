@@ -2,9 +2,12 @@ Getting Started:
   Introduction: "/"
   Terminology: "/terminology/"
   Requirements: "/requirements/"
+  "Supported RFCs and PSRs": "/supported-standards/"
   Installation: "/installation/"
   Upgrade Guide: "/upgrade-guide/"
   Database Setup: "/database-setup/"
+  Security Hardening: "/security-hardening/"
+  "Use with an MCP Server": "/mcp-server/"
   Framework Integrations: "/framework-integrations/"
   V5 Security Improvements: "/v5-security-improvements/"
   V4 Docs: "/V4-docs/"
@@ -17,8 +20,13 @@ Authorization Server:
   "Refresh Token Grant": "/authorization-server/refresh-token-grant/"
   #    'Creating custom grants': '/authorization-server/custom-grants/'
   "Domain Events": "/authorization-server/events/"
+  "Server Metadata": "/authorization-server/metadata/"
+  "Resource Indicators": "/authorization-server/resource-indicators/"
+  "JWT Profile Access Tokens": "/authorization-server/jwt-access-tokens/"
+  "Revocation and Introspection": "/authorization-server/token-revocation-and-introspection/"
 Resource Server:
   "Securing your API": "/resource-server/securing-your-api/"
+  "Protected Resource Metadata": "/resource-server/protected-resource-metadata/"
 Repository Interfaces:
   "Access Token Repository Interface": "/access-token-repository-interface/"
   "Client Repository Interface": "/client-repository-interface/"
