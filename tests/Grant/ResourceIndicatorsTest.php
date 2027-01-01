@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace LeagueTests\Grant;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
+use Fiber;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use Laminas\Diactoros\StreamFactory;
@@ -47,12 +49,14 @@ use LeagueTests\Stubs\DeviceCodeEntity;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ResourceRestrictedAccessTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
+use LeagueTests\Stubs\SuspendBeforeIssuingTrait;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 
 use function array_filter;
 use function array_keys;
@@ -64,6 +68,8 @@ use function json_decode;
 use function json_encode;
 use function parse_str;
 use function parse_url;
+use function str_repeat;
+use function strlen;
 use function time;
 
 use const JSON_THROW_ON_ERROR;
@@ -94,6 +100,11 @@ class ResourceIndicatorsTest extends TestCase
      * @var string[]
      */
     private array $revoked = [];
+
+    /**
+     * Called whenever the repository creates an access token
+     */
+    private ?Closure $onNewToken = null;
 
     protected function setUp(): void
     {
@@ -269,6 +280,151 @@ class ResourceIndicatorsTest extends TestCase
         self::assertSame([self::A], $this->resourcesOf($response));
     }
 
+    public function testOverrideOfIssueAccessTokenCannotDropTheResources(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            /**
+             * @param ScopeEntityInterface[] $scopes
+             */
+            protected function issueAccessToken(
+                DateInterval $accessTokenTTL,
+                ClientEntityInterface $client,
+                ?string $userIdentifier,
+                array $scopes = []
+            ): AccessTokenEntityInterface {
+                return $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
+            }
+        };
+        $server = $this->createServer();
+        $server->enableGrantType($grant);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('must keep the resources');
+
+        $this->requestToken($server, ['grant_type' => 'client_credentials', 'resource' => self::A]);
+    }
+
+    public function testResourcesDoNotStayInTheGrant(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            /**
+             * @param list<non-empty-string> $resources
+             */
+            public function issue(ClientEntityInterface $client, array $resources): AccessTokenEntityInterface
+            {
+                $this->issueResourceRestrictedAccessToken(new DateInterval('PT1H'), $client, null, [], $resources);
+
+                return $this->issueAccessToken(new DateInterval('PT1H'), $client, null);
+            }
+        };
+        $this->createServer()->enableGrantType($grant);
+
+        $accessToken = $grant->issue(new ClientEntity(), [self::A]);
+
+        self::assertInstanceOf(ResourceRestrictedTokenInterface::class, $accessToken);
+        self::assertSame([], $accessToken->getResources());
+    }
+
+    /**
+     * Run requests at the same time. Whenever one waits, the next one continues.
+     *
+     * @param array<string, Closure(): mixed> $requests
+     *
+     * @return array<string, mixed>
+     */
+    private function runConcurrently(array $requests): array
+    {
+        $fibers = array_map(static fn (Closure $request): Fiber => new Fiber($request), $requests);
+
+        foreach ($fibers as $fiber) {
+            $fiber->start();
+        }
+
+        while ($waiting = array_filter($fibers, static fn (Fiber $fiber): bool => !$fiber->isTerminated())) {
+            foreach ($waiting as $fiber) {
+                $fiber->resume();
+            }
+        }
+
+        return array_map(static fn (Fiber $fiber): mixed => $fiber->getReturn(), $fibers);
+    }
+
+    public function testConcurrentRequestsDoNotShareResources(): void
+    {
+        $server = $this->createServer();
+        $grant = new class () extends ClientCredentialsGrant {
+            use SuspendBeforeIssuingTrait;
+        };
+        $server->enableGrantType($grant);
+
+        $request = fn (array $body): Closure => fn (): mixed => $this->resourcesOf(
+            $this->requestToken($server, $body + ['grant_type' => 'client_credentials'])
+        );
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $request(['resource' => self::A]),
+            'none' => $request([]),
+            'b' => $request(['resource' => self::B]),
+        ]));
+    }
+
+    public function testConcurrentAuthorizationsDoNotShareResources(): void
+    {
+        $server = $this->createServer();
+        $grant = new class (new DateInterval('PT10M')) extends ImplicitGrant {
+            use SuspendBeforeIssuingTrait;
+        };
+        $server->enableGrantType($grant);
+
+        $complete = function (string $resource) use ($server): Closure {
+            $authRequest = $server->validateAuthorizationRequest($this->authorizationRequest('token', $resource));
+            $authRequest->setUser(new UserEntity());
+            $authRequest->setAuthorizationApproved(true);
+
+            return function () use ($server, $authRequest): mixed {
+                $location = $server->completeAuthorizationRequest($authRequest, new Response())->getHeaderLine('Location');
+                parse_str((string) parse_url($location, PHP_URL_FRAGMENT), $response);
+
+                return $this->resourcesOf($response);
+            };
+        };
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $complete(self::A),
+            'none' => $complete(''),
+            'b' => $complete(self::B),
+        ]));
+    }
+
+    public function testRepositoryThatWaitsDoesNotMixUpResourcesOfASharedGrant(): void
+    {
+        $grant = new ClientCredentialsGrant();
+        $this->createServer()->enableGrantType($grant);
+        $this->onNewToken = static function (): void {
+            Fiber::suspend();
+        };
+
+        // Without the server there are no copies of the grant
+        $request = fn (array $body): Closure => function () use ($grant, $body): mixed {
+            $responseType = new BearerTokenResponse();
+            $grant->respondToAccessTokenRequest(
+                $this->tokenRequest($body + ['grant_type' => 'client_credentials']),
+                $responseType,
+                new DateInterval('PT1H')
+            );
+
+            return $this->resourcesOf(
+                (array) json_decode((string) $responseType->generateHttpResponse(new Response())->getBody(), true)
+            );
+        };
+
+        self::assertSame(['a' => [self::A], 'none' => null, 'b' => [self::B]], $this->runConcurrently([
+            'a' => $request(['resource' => self::A]),
+            'none' => $request([]),
+            'b' => $request(['resource' => self::B]),
+        ]));
+    }
+
     public function testFullCodeFlow(): void
     {
         $server = $this->createServer();
@@ -437,6 +593,104 @@ class ResourceIndicatorsTest extends TestCase
         $response = $this->requestToken($server, ['grant_type' => 'client_credentials', 'resource' => self::A]);
 
         self::assertNull($this->resourcesOf($response));
+    }
+
+    /**
+     * Some clients send the parameter with every request.
+     */
+    public function testClientCanRepeatItsResourceAfterTheRestrictionWasRemoved(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction());
+
+        $initialRequests = [
+            ['grant_type' => 'password', 'username' => 'u', 'password' => 'p', 'resource' => self::A],
+            ['grant_type' => 'urn:ietf:params:oauth:grant-type:device_code', 'device_code' => 'device-code', 'resource' => self::A],
+            $this->codeExchange($this->authorize($server, [self::A])) + ['resource' => self::A],
+        ];
+
+        foreach ($initialRequests as $body) {
+            $response = $this->requestToken($server, $body);
+            self::assertNull($this->resourcesOf($response));
+            self::assertSame([self::A], $this->refreshTokenPayload($response)['resources'] ?? null);
+
+            $response = $this->refresh($server, $response, ['resource' => self::A]);
+            self::assertNull($this->resourcesOf($response));
+
+            // But no other one
+            $this->assertInvalidTarget($server, [
+                'grant_type'    => 'refresh_token',
+                'refresh_token' => $response['refresh_token'],
+                'resource'      => self::B,
+            ]);
+        }
+    }
+
+    public function testClientThatNeverAskedForAResourceCannotDoSoOnRefresh(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction());
+
+        $response = $this->requestToken($server, ['grant_type' => 'password', 'username' => 'u', 'password' => 'p']);
+        self::assertArrayNotHasKey('resources', $this->refreshTokenPayload($response));
+
+        $this->assertInvalidTarget($server, [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $response['refresh_token'],
+            'resource'      => self::A,
+        ]);
+    }
+
+    /**
+     * Documented in {@see RequestAccessTokenResourcesEvent::removeRestriction()}.
+     */
+    public function testRemovingTheRestrictionOfAnAuthorizationRequestForgetsTheResources(): void
+    {
+        $server = $this->createServer();
+        $this->listen(
+            $server,
+            static fn (RequestAccessTokenResourcesEvent $event) => $event->removeRestriction(),
+            RequestEvent::AUTHORIZATION_RESOURCES_RESOLVING
+        );
+        $code = $this->authorize($server, [self::A]);
+
+        $this->assertInvalidTarget($server, $this->codeExchange($code) + ['resource' => self::A]);
+        self::assertNull($this->resourcesOf($this->requestToken($server, $this->codeExchange($code))));
+    }
+
+    public function testDefaultSetOnRefreshIsStored(): void
+    {
+        $server = $this->createServer();
+        $this->listen($server, static fn (RequestAccessTokenResourcesEvent $event) => $event->setResources([self::A]));
+
+        $response = $this->requestToken($server, [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $this->encryptedRefreshToken([]),
+        ]);
+
+        self::assertSame([self::A], $this->resourcesOf($response));
+        self::assertSame([self::A], $this->refreshTokenPayload($response)['resources'] ?? null);
+    }
+
+    #[TestWith(['http://[2001:db8::1]:8080/a?b=(c)'])]
+    #[TestWith(['urn:example:api'])]
+    #[TestWith(['https://api.example.com/%5Bx%5D'])]
+    public function testValidResources(string $resource): void
+    {
+        $response = $this->requestToken($this->createServer(), ['grant_type' => 'client_credentials', 'resource' => $resource]);
+
+        self::assertSame([$resource], $this->resourcesOf($response));
+    }
+
+    #[TestWith([1])]
+    #[TestWith([1.5])]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testResourceOfAnotherTypeIsNotIgnored(mixed $resource): void
+    {
+        $this->expectExceptionObject(OAuthServerException::invalidRequest('resource'));
+
+        $this->requestToken($this->createServer(), ['grant_type' => 'client_credentials', 'resource' => $resource]);
     }
 
     public function testSettingResourcesRevertsAnExplicitRemoval(): void
@@ -658,6 +912,62 @@ class ResourceIndicatorsTest extends TestCase
         self::assertSame(0, $body->tell());
     }
 
+    /**
+     * Splitting a body of a few megabytes needs more memory than PHP allows by default.
+     */
+    public function testLargeBodyIsRefused(): void
+    {
+        $server = $this->createServer();
+        $request = fn (int $padding): ServerRequest => $this
+            ->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::A])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody((new StreamFactory())->createStream(str_repeat('&', $padding) . 'resource=' . self::A));
+
+        $length = 262144 - strlen('resource=' . self::A);
+        $response = $server->respondToAccessTokenRequest($request($length), new Response());
+        self::assertSame([self::A], $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
+
+        try {
+            $server->respondToAccessTokenRequest($request($length + 1), new Response());
+            self::fail('The body is too large');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_request', $exception->getErrorType());
+            self::assertSame(413, $exception->getHttpStatusCode());
+            self::assertSame(1, $this->persistedAccessTokens);
+        }
+    }
+
+    public function testLargeQueryIsRefused(): void
+    {
+        $uri = (new Uri('https://as.example.com/authorize'))->withQuery(str_repeat('&', 262144) . 'resource=' . self::A);
+
+        $this->expectException(OAuthServerException::class);
+        $this->expectExceptionCode(3);
+
+        $this->createServer()->validateAuthorizationRequest($this->authorizationRequest('code', self::A)->withUri($uri));
+    }
+
+    /**
+     * Reading it would take the body away from the application.
+     */
+    public function testBodyThatCannotBeRewoundIsNotRead(): void
+    {
+        $body = $this->createMock(StreamInterface::class);
+        $body->method('isReadable')->willReturn(true);
+        $body->method('isSeekable')->willReturn(false);
+        $body->expects(self::never())->method('read');
+        $body->expects(self::never())->method('getContents');
+        $body->expects(self::never())->method('__toString');
+
+        $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::B])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($body);
+
+        $response = $this->createServer()->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame([self::B], $this->resourcesOf((array) json_decode((string) $response->getBody(), true)));
+    }
+
     public function testBodyOfAnotherContentTypeIsNotParsed(): void
     {
         $request = $this->tokenRequest(['grant_type' => 'client_credentials', 'resource' => self::B])
@@ -698,6 +1008,10 @@ class ResourceIndicatorsTest extends TestCase
         $accessTokens = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokens->method('getNewToken')->willReturnCallback(
             function (ClientEntity $client, array $scopes, ?string $userIdentifier): AccessTokenEntityInterface {
+                if ($this->onNewToken !== null) {
+                    ($this->onNewToken)();
+                }
+
                 $accessToken = new $this->accessTokenClass();
                 $accessToken->setClient($client);
 

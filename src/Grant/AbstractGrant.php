@@ -69,6 +69,7 @@ use function preg_match;
 use function random_bytes;
 use function str_contains;
 use function stripos;
+use function strlen;
 use function trim;
 use function urldecode;
 
@@ -92,6 +93,13 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * Repeated parameters are read from the raw request, where the max_input_vars setting of PHP does not apply.
      */
     protected const MAX_RESOURCE_INDICATORS = 50;
+
+    protected const MAX_RESOURCE_INDICATOR_LENGTH = 8000;
+
+    /**
+     * The size of the query or body that repeated parameters are read from. Splitting needs many times as much memory.
+     */
+    protected const MAX_URL_ENCODED_BYTES = 262144;
 
     protected ScopeRepositoryInterface $scopeRepository;
 
@@ -415,13 +423,17 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * Issue an access token that is bound to the given RFC 8707 resources.
      * Without resources this is {@see issueAccessToken()}.
      *
+     * An override of issueAccessToken() must call the parent, or set the
+     * resources itself. Otherwise this throws an exception, but only after the
+     * override stored its token and, on refresh, the old tokens were revoked.
+     *
      * @param ScopeEntityInterface[] $scopes
      * @param list<non-empty-string> $resources
      *
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
-     * @throws LogicException When the access token entity cannot carry the resources. This is checked
-     *                        before the token is persisted.
+     * @throws LogicException When the access token entity cannot carry the resources, which is checked before
+     *                        the token is persisted, or when an override of issueAccessToken() dropped them
      */
     protected function issueResourceRestrictedAccessToken(
         DateInterval $accessTokenTTL,
@@ -523,12 +535,23 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
             );
         }
 
+        if (strlen($value) > static::MAX_RESOURCE_INDICATOR_LENGTH) {
+            throw OAuthServerException::invalidTarget('Resource indicator is too long', $redirectUri);
+        }
+
         if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $value) !== 1) {
             throw OAuthServerException::invalidTarget('Resource indicator must be an absolute URI', $redirectUri);
         }
 
-        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them
-        if (preg_match('/^(?:[a-z0-9\-._~:\/?\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})+$/iD', $value) !== 1) {
+        // League\Uri percent-encodes characters that are not allowed in a URI instead of rejecting them. Brackets are
+        // only allowed around an IP address in the authority, which League\Uri checks.
+        if (
+            preg_match(
+                '/^[a-z0-9+.-]++:(?:\/\/(?:[a-z0-9\-._~:\[\]@!$&\'()*+,;=]|%[0-9a-f]{2})*+)?+'
+                . '(?:[a-z0-9\-._~:\/?@!$&\'()*+,;=]|%[0-9a-f]{2})*+$/iD',
+                $value
+            ) !== 1
+        ) {
             throw OAuthServerException::invalidTarget('Resource indicator must be a valid URI', $redirectUri);
         }
 
@@ -556,7 +579,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * PHP keeps only the last value of `name=a&name=b`. If the raw body is
      * still readable all values are returned, otherwise only the last one.
      *
-     * @throws OAuthServerException When the value is neither null, string, nor array.
+     * @throws OAuthServerException When the value is neither null, string, nor array, or the body is too large.
      *
      * @return string|array<array-key, mixed>|null
      */
@@ -573,7 +596,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * Retrieve a query string parameter that may be repeated. See
      * {@see getRawRequestParameter()}; the raw query is taken from the URI.
      *
-     * @throws OAuthServerException When the value is neither null, string, nor array.
+     * @throws OAuthServerException When the value is neither null, string, nor array, or the query is too large.
      *
      * @return string|array<array-key, mixed>|null
      */
@@ -611,10 +634,16 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * Otherwise the parsed parameters were replaced, e.g. by a middleware, and
      * take precedence.
      *
+     * @throws OAuthServerException If the raw string is too large. Without it the client would not get what it asked for
+     *
      * @return string|list<string>
      */
     private function restoreRepeatedValues(string $parameter, string $parsedValue, string $encoded): string|array
     {
+        if (strlen($encoded) > static::MAX_URL_ENCODED_BYTES) {
+            throw new OAuthServerException('The request is too large.', 3, 'invalid_request', 413);
+        }
+
         $values = [];
 
         foreach (explode('&', $encoded) as $pair) {
@@ -633,6 +662,9 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         return array_values(array_filter($values, static fn (string $value): bool => $value !== ''));
     }
 
+    /**
+     * Read the raw body, up to just over the allowed size. Empty if it is not available.
+     */
     private function getUrlEncodedBody(ServerRequestInterface $request): string
     {
         $body = $request->getBody();
@@ -647,7 +679,13 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
         try {
             $position = $body->tell();
-            $contents = (string) $body;
+            $body->rewind();
+            $contents = '';
+
+            while (strlen($contents) <= static::MAX_URL_ENCODED_BYTES && ($chunk = $body->read(8192)) !== '') {
+                $contents .= $chunk;
+            }
+
             $body->seek($position);
         } catch (RuntimeException) {
             return '';
@@ -672,14 +710,17 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     ): AccessTokenEntityInterface {
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
+        // Read this before the repository is called, which may let another request run if the grant is shared
+        $resources = $this->accessTokenResources;
+
         $accessToken = $this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier);
         $accessToken->setExpiryDateTime($this->now()->add($accessTokenTTL));
         $accessToken->setPrivateKey($this->privateKey);
         $this->bindAccessToken($accessToken, $client);
         $this->prepareAccessToken($accessToken);
 
-        if ($this->accessTokenResources !== []) {
-            $this->requireResourceSupport($accessToken)->setResources($this->accessTokenResources);
+        if ($resources !== []) {
+            $this->requireResourceSupport($accessToken)->setResources($resources);
         }
 
         if ($this->issuedAuthenticationContext !== null) {

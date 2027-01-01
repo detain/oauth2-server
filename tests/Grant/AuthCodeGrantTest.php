@@ -788,7 +788,7 @@ class AuthCodeGrantTest extends TestCase
                 'redirect_uri' => self::REDIRECT_URI,
                 'code'         => $this->cryptStub->doEncrypt(
                     json_encode([
-                        'auth_code_id' => uniqid('', true),
+                        'auth_code_id' => uniqid(),
                         'expire_time'  => time() + 3600,
                         'client_id'    => 'foo',
                         'user_id'      => '123',
@@ -869,7 +869,7 @@ class AuthCodeGrantTest extends TestCase
                 'client_secret' => 'bar',
                 'code'         => $this->cryptStub->doEncrypt(
                     json_encode([
-                        'auth_code_id' => uniqid('', true),
+                        'auth_code_id' => uniqid(),
                         'expire_time'  => time() + 3600,
                         'client_id'    => 'foo',
                         'user_id'      => '123',
@@ -2982,6 +2982,11 @@ class AuthCodeGrantTest extends TestCase
         yield 'non-ASCII' => ['https://api.example.com/é'];
         yield 'broken percent-encoding' => ['https://api.example.com/%zz'];
         yield 'missing host' => ['https://'];
+        yield 'bracket in the path' => ['https://api.example.com/[x]'];
+        yield 'bracket in the query' => ['https://api.example.com/?a=[1]'];
+        yield 'bracket in the host' => ['https://api[x].example.com/'];
+        yield 'bracket in a URN' => ['urn:example:[x]'];
+        yield 'too long' => ['https://api.example.com/' . str_repeat('a', 8000)];
     }
 
     #[DataProvider('provideInvalidResources')]
