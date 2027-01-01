@@ -23,10 +23,10 @@ use League\OAuth2\Server\Grant\PushedAuthorizationRequestGrantInterface;
 use League\OAuth2\Server\Repositories\PushedAuthorizationRequestRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\RequestTypes\PushedAuthorizationRequestAwareInterface;
+use League\OAuth2\Server\UrlEncodedBody;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 
 use function array_filter;
 use function array_key_first;
@@ -43,7 +43,6 @@ use function json_encode;
 use function parse_str;
 use function preg_match;
 use function random_bytes;
-use function stripos;
 use function strlen;
 use function substr_count;
 use function time;
@@ -409,7 +408,7 @@ final class PushedAuthorizationRequestHandler
      */
     private function encodeAuthorizationParameters(ServerRequestInterface $request): string
     {
-        $rawBody = $this->readUrlEncodedBody($request);
+        $rawBody = UrlEncodedBody::read($request, self::MAX_BYTES);
         $this->assertSize($rawBody);
 
         $rawPairs = [];
@@ -466,38 +465,6 @@ final class PushedAuthorizationRequestHandler
         ) {
             throw new OAuthServerException('The authorization request is too large.', 3, 'invalid_request', 413);
         }
-    }
-
-    /**
-     * Read the raw body, up to just over the allowed size. Empty if it is not available.
-     */
-    private function readUrlEncodedBody(ServerRequestInterface $request): string
-    {
-        $body = $request->getBody();
-
-        if (
-            stripos($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded') !== 0
-            || !$body->isReadable()
-            || !$body->isSeekable()
-        ) {
-            return '';
-        }
-
-        try {
-            $position = $body->tell();
-            $body->rewind();
-            $contents = '';
-
-            while (strlen($contents) <= self::MAX_BYTES && ($chunk = $body->read(8192)) !== '') {
-                $contents .= $chunk;
-            }
-
-            $body->seek($position);
-        } catch (RuntimeException) {
-            return '';
-        }
-
-        return $contents;
     }
 
     /**

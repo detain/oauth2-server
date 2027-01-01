@@ -13,10 +13,10 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\TokenExchange;
 
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\UrlEncodedBody;
 use League\Uri\Contracts\UriException;
 use League\Uri\Uri;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 
 use function count;
 use function explode;
@@ -24,7 +24,6 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function preg_match;
-use function stripos;
 use function strlen;
 use function urldecode;
 
@@ -151,29 +150,7 @@ final class TargetParameters
      */
     private static function getUrlEncodedBody(ServerRequestInterface $request): string
     {
-        $body = $request->getBody();
-
-        if (
-            stripos($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded') !== 0
-            || !$body->isReadable()
-            || !$body->isSeekable()
-        ) {
-            return '';
-        }
-
-        try {
-            $position = $body->tell();
-            $body->rewind();
-            $contents = '';
-
-            while (strlen($contents) <= self::MAX_BODY_BYTES && ($chunk = $body->read(8192)) !== '') {
-                $contents .= $chunk;
-            }
-
-            $body->seek($position);
-        } catch (RuntimeException) {
-            return '';
-        }
+        $contents = UrlEncodedBody::read($request, self::MAX_BODY_BYTES);
 
         if (strlen($contents) > self::MAX_BODY_BYTES) {
             throw new OAuthServerException('The token request is too large.', 3, 'invalid_request', 413);

@@ -14,6 +14,8 @@ namespace League\OAuth2\Server\DPoP;
 
 use function base64_decode;
 use function base64_encode;
+use function is_array;
+use function json_decode;
 use function rtrim;
 use function strtr;
 
@@ -38,5 +40,17 @@ final class Base64Url
         $data = base64_decode(strtr($encoded, '-_', '+/'), true);
 
         return $data !== false && self::encode($data) === $encoded ? $data : null;
+    }
+
+    /**
+     * @param int<1, max> $maxDepth
+     *
+     * @return array<array-key, mixed>|null Null if this is not the encoding of a JSON object or array
+     */
+    public static function decodeJson(string $encoded, int $maxDepth): ?array
+    {
+        $value = json_decode(self::decode($encoded) ?? '', true, $maxDepth);
+
+        return is_array($value) ? $value : null;
     }
 }

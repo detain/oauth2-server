@@ -14,7 +14,6 @@ namespace League\OAuth2\Server\DPoP;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
-use JsonException;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\DPoPNonceRepositoryInterface;
 use League\OAuth2\Server\Repositories\DPoPProofRepositoryInterface;
@@ -39,15 +38,12 @@ use function is_array;
 use function is_float;
 use function is_int;
 use function is_string;
-use function json_decode;
 use function preg_match;
 use function rtrim;
 use function str_starts_with;
 use function stripos;
 use function strlen;
 use function strtolower;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * Checks the DPoP proofs that clients send to an authorization server or a resource server.
@@ -287,13 +283,8 @@ final class DPoPProofValidator
      */
     private function decodeJson(string $encoded): array
     {
-        try {
-            $value = json_decode(Base64Url::decode($encoded) ?? '', true, self::MAX_JSON_DEPTH, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            $value = null;
-        }
-
-        return is_array($value) ? $value : throw new InvalidArgumentException('The DPoP proof is malformed');
+        return Base64Url::decodeJson($encoded, self::MAX_JSON_DEPTH)
+            ?? throw new InvalidArgumentException('The DPoP proof is malformed');
     }
 
     /**

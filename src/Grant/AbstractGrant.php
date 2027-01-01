@@ -44,12 +44,12 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\DeviceCodeResponse;
 use League\OAuth2\Server\ResponseTypes\GrantedResourcesAwareInterface;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
+use League\OAuth2\Server\UrlEncodedBody;
 use League\Uri\Exceptions\SyntaxError;
 use League\Uri\Uri;
 use LogicException;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use RuntimeException;
 use TypeError;
 
 use function array_diff;
@@ -69,7 +69,6 @@ use function is_string;
 use function preg_match;
 use function random_bytes;
 use function str_contains;
-use function stripos;
 use function strlen;
 use function trim;
 use function urldecode;
@@ -637,7 +636,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         $value = $this->extractRawParameterValue((array) $request->getParsedBody(), $parameter);
 
         return is_string($value)
-            ? $this->restoreRepeatedValues($parameter, $value, $this->getUrlEncodedBody($request))
+            ? $this->restoreRepeatedValues($parameter, $value, UrlEncodedBody::read($request, static::MAX_URL_ENCODED_BYTES))
             : $value;
     }
 
@@ -709,38 +708,6 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
         // Parameters without a value are treated as omitted (RFC 6749 section 3.2)
         return array_values(array_filter($values, static fn (string $value): bool => $value !== ''));
-    }
-
-    /**
-     * Read the raw body, up to just over the allowed size. Empty if it is not available.
-     */
-    private function getUrlEncodedBody(ServerRequestInterface $request): string
-    {
-        $body = $request->getBody();
-
-        if (
-            stripos($request->getHeaderLine('Content-Type'), 'application/x-www-form-urlencoded') !== 0
-            || !$body->isReadable()
-            || !$body->isSeekable()
-        ) {
-            return '';
-        }
-
-        try {
-            $position = $body->tell();
-            $body->rewind();
-            $contents = '';
-
-            while (strlen($contents) <= static::MAX_URL_ENCODED_BYTES && ($chunk = $body->read(8192)) !== '') {
-                $contents .= $chunk;
-            }
-
-            $body->seek($position);
-        } catch (RuntimeException) {
-            return '';
-        }
-
-        return $contents;
     }
 
     /**

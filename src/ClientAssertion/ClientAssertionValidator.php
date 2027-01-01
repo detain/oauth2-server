@@ -14,7 +14,6 @@ namespace League\OAuth2\Server\ClientAssertion;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
-use JsonException;
 use League\OAuth2\Server\DPoP\Base64Url;
 use League\OAuth2\Server\DPoP\JsonWebKey;
 use League\OAuth2\Server\Entities\ClientAssertionEntityInterface;
@@ -36,13 +35,10 @@ use function is_array;
 use function is_float;
 use function is_int;
 use function is_string;
-use function json_decode;
 use function preg_match;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * Checks the JWTs that clients authenticate with (`private_key_jwt`).
@@ -398,12 +394,7 @@ final class ClientAssertionValidator
      */
     private function decodeJson(string $encoded): array
     {
-        try {
-            $value = json_decode(Base64Url::decode($encoded) ?? '', true, self::MAX_JSON_DEPTH, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            $value = null;
-        }
-
-        return is_array($value) ? $value : throw new InvalidClientAssertionException('The client assertion is malformed');
+        return Base64Url::decodeJson($encoded, self::MAX_JSON_DEPTH)
+            ?? throw new InvalidClientAssertionException('The client assertion is malformed');
     }
 }
