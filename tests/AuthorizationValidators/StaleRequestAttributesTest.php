@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace LeagueTests\AuthorizationValidators;
 
 use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
 use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\DPoP\DPoPTokenBinding;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\ResourceServer;
 use LeagueTests\Stubs\DPoPKey;
@@ -14,6 +16,7 @@ use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LeagueTests\TokenExchange\JwtFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ServerRequestInterface;
 
 use function array_fill_keys;
 use function array_keys;
@@ -94,5 +97,30 @@ class StaleRequestAttributesTest extends TestCase
         sort($expected);
         sort($names);
         self::assertSame($expected, $names);
+    }
+
+    public function testValidatorOfTheApplication(): void
+    {
+        $validator = self::createStub(AuthorizationValidatorInterface::class);
+        $validator->method('validateAuthorization')->willReturnCallback(
+            static function (ServerRequestInterface $request): ServerRequestInterface {
+                DPoPTokenBinding::check($request, null);
+
+                return $request;
+            }
+        );
+
+        $server = new ResourceServer(
+            self::createStub(AccessTokenRepositoryInterface::class),
+            self::PUBLIC_KEY,
+            $validator
+        );
+        $server->enableDPoP(new DPoPProofValidator(new InMemoryDPoPProofRepository(), null));
+
+        $request = (new ServerRequest([], [], self::URI, 'GET'))
+            ->withHeader('Authorization', 'Bearer opaque')
+            ->withAttribute('oauth_dpop_jkt', 'stale');
+
+        self::assertNull($server->validateAuthenticatedRequest($request)->getAttribute('oauth_dpop_jkt'));
     }
 }

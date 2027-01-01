@@ -1243,4 +1243,11 @@ class TokenExchangeGrantTest extends TestCase
         // There was nothing to restrict
         self::assertArrayHasKey('access_token', $this->exchange($grant));
     }
+
+    public function testLongScopeIsNotSplit(): void
+    {
+        $exception = $this->assertRefused('invalid_request', $this->createGrant(), ['scope' => str_repeat('read ', 13200)]);
+
+        self::assertSame('The `scope` parameter is too long', $exception->getHint());
+    }
 }

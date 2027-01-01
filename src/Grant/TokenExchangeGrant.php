@@ -50,6 +50,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function sprintf;
+use function strlen;
 
 /**
  * Token exchange grant (RFC 8693).
@@ -453,6 +454,10 @@ class TokenExchangeGrant extends AbstractGrant
     private function getRequestedScopes(ServerRequestInterface $request): ?array
     {
         $scope = $this->getRequestParameter('scope', $request);
+
+        if ($scope !== null && strlen($scope) > self::MAX_SCOPE_LENGTH) {
+            throw OAuthServerException::invalidRequest('scope', 'The `scope` parameter is too long');
+        }
 
         return $scope === null ? null : array_values(array_diff(explode(self::SCOPE_DELIMITER_STRING, $scope), ['']));
     }

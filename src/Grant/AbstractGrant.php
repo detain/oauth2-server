@@ -102,6 +102,8 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      */
     protected const MAX_URL_ENCODED_BYTES = 262144;
 
+    protected const MAX_SCOPE_LENGTH = 65536;
+
     protected ScopeRepositoryInterface $scopeRepository;
 
     protected AuthCodeRepositoryInterface $authCodeRepository;
@@ -281,10 +283,17 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     /**
      * Converts a scopes query string to an array to easily iterate for validation.
      *
+     * @throws OAuthServerException
+     *
      * @return string[]
      */
     private function convertScopesQueryStringToArray(string $scopes): array
     {
+        // Splitting a string needs many times its size in memory
+        if (strlen($scopes) > self::MAX_SCOPE_LENGTH) {
+            throw OAuthServerException::invalidRequest('scope', 'The `scope` parameter is too long');
+        }
+
         // Every scope is looked up in the repository, so a repeated one must not count twice
         return array_unique(
             array_filter(explode(self::SCOPE_DELIMITER_STRING, trim($scopes)), static fn ($scope) => $scope !== '')

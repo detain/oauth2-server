@@ -17,6 +17,7 @@ use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
+use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\ImplicitGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
 use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
@@ -344,6 +345,30 @@ class CombinedFeaturesTest extends TestCase
         $this->expectExceptionMessage('A grant sends an issuer');
 
         AuthorizationServerMetadata::fromAuthorizationServer($this->createServer(), self::ISSUER . '/');
+    }
+
+    public function testLongScopeIsNotSplit(): void
+    {
+        $exception = $this->catchException(
+            fn () => (new ClientCredentialsGrant())->validateScopes(str_repeat(' ', 65537))
+        );
+
+        self::assertSame('invalid_request', $exception->getErrorType());
+        self::assertSame('The `scope` parameter is too long', $exception->getHint());
+    }
+
+    public function testLargeTokenIsNotDecoded(): void
+    {
+        $tokenServer = $this->createTokenServer($this->clients);
+        $request = $this->tokenRequest(['token' => str_repeat('a', 262145)]);
+
+        // Not the response for an unknown token: nobody knows if this one is valid
+        foreach ([$tokenServer->respondToTokenIntrospectionRequest(...), $tokenServer->respondToTokenRevocationRequest(...)] as $respond) {
+            $exception = $this->catchException(static fn () => $respond($request, new Response()));
+
+            self::assertSame('invalid_request', $exception->getErrorType());
+            self::assertSame(413, $exception->getHttpStatusCode());
+        }
     }
 
     private function assertIntrospectionAndRevocation(): void

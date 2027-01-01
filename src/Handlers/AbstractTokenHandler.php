@@ -23,12 +23,15 @@ use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
 
 use function array_values;
+use function strlen;
 
 /**
  * Token lookup shared by the revocation (RFC 7009) and introspection (RFC 7662) endpoints.
  */
 abstract class AbstractTokenHandler extends AbstractHandler implements TokenHandlerInterface
 {
+    private const MAX_TOKEN_BYTES = 262144;
+
     private CryptKeyInterface $publicKey;
 
     private ?BearerTokenValidatorInterface $bearerTokenValidator = null;
@@ -87,6 +90,11 @@ abstract class AbstractTokenHandler extends AbstractHandler implements TokenHand
     {
         $token = $this->getRequestParameter('token', $request)
             ?? throw OAuthServerException::invalidRequest('token');
+
+        // Decoding a token needs many times its size in memory. Do not call it invalid, because that was not checked
+        if (strlen($token) > self::MAX_TOKEN_BYTES) {
+            throw new OAuthServerException('The token is too large.', 3, 'invalid_request', 413);
+        }
 
         // The hint only decides which type is tried first: the search always extends to the other type,
         // and an unknown or malformed hint is ignored (RFC 7009, sections 2.1 and 2.2).
