@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AccessTokenTrait::withJwtBuilder()` and `BearerTokenValidator::withValidatedRequest()` to add and read custom JWT claims (upstream PR #1328)
 - Authorization server metadata (RFC 8414): `AuthorizationServerMetadata`, which can be created from a configured `AuthorizationServer`
 - `AuthorizationServer::getEnabledGrantTypes()` and the optional `AuthorizationEndpointMetadataInterface` for grants that use the authorization endpoint
+- Opt-in support for RFC 9068 JWT access tokens: `JwtProfileAccessTokenTrait` issues them and `JwtProfileTokenValidator` validates them
+- `OAuthServerException::invalidToken()`, which responds with the `invalid_token` error of RFC 6750 and a `WWW-Authenticate` header
 
 ### Changed
 
