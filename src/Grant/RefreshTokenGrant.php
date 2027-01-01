@@ -18,6 +18,7 @@ use DateInterval;
 use Exception;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\RefreshTokenClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
@@ -26,12 +27,14 @@ use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\RequestRefreshTokenReusedEvent;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
+use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
 
 use function array_key_exists;
 use function implode;
 use function in_array;
+use function is_array;
 use function strlen;
 
 /**
@@ -39,6 +42,13 @@ use function strlen;
  */
 class RefreshTokenGrant extends AbstractGrant
 {
+    /**
+     * The `may_act` claim of the refresh token that is being used. See {@see prepareAccessToken()}
+     *
+     * @var array<array-key, mixed>|null
+     */
+    private ?array $mayAct = null;
+
     public function __construct(RefreshTokenRepositoryInterface $refreshTokenRepository)
     {
         $this->setRefreshTokenRepository($refreshTokenRepository);
@@ -103,8 +113,14 @@ class RefreshTokenGrant extends AbstractGrant
             $this->assertAuthenticationContextSupport($client, $scopes, $userId);
         }
 
+        $this->mayAct = $this->extractMayAct($oldRefreshToken);
+
         // Find out now if the access token cannot be issued, or the client would lose its old tokens
         $newAccessToken = $this->createCheckedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources, $authenticationContext);
+
+        if ($this->mayAct !== null) {
+            $this->requireMayActSupport($newAccessToken);
+        }
 
         // Last, as it uses up the DPoP proof
         $this->assertTokenCanBeIssued($client, $scopes, $userId);
@@ -131,6 +147,7 @@ class RefreshTokenGrant extends AbstractGrant
             $authenticationContext,
             fn () => $this->issueNewAccessToken($newAccessToken, $accessTokenTTL, $client, $userId, $scopes, $resources)
         );
+        $this->assertMayActIsKept($accessToken);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
         $responseType->setAccessToken($accessToken);
 
@@ -176,6 +193,60 @@ class RefreshTokenGrant extends AbstractGrant
 
         return $this->normalizeResources($refreshTokenData['resources'])
             ?? throw OAuthServerException::invalidRefreshToken('Refresh token malformed');
+    }
+
+    /**
+     * @param array<string, mixed> $refreshTokenData
+     *
+     * @throws OAuthServerException
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function extractMayAct(array $refreshTokenData): ?array
+    {
+        $mayAct = $refreshTokenData['may_act'] ?? null;
+
+        return $mayAct === null || is_array($mayAct)
+            ? $mayAct
+            : throw OAuthServerException::invalidRefreshToken('Refresh token malformed');
+    }
+
+    /**
+     * @throws LogicException
+     */
+    private function assertMayActIsKept(AccessTokenEntityInterface $accessToken): void
+    {
+        if ($this->mayAct !== null && $this->requireMayActSupport($accessToken)->getMayAct() === null) {
+            throw new LogicException(
+                'The access token lost the `may_act` claim. An override of issueAccessToken() or prepareAccessToken() must'
+                . ' call the parent method'
+            );
+        }
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * The new access token keeps the `may_act` claim (RFC 8693, section 4.4). Without it, parties that the claim does not
+     * name could exchange the token. An application that wants another claim after a refresh can set it in an override.
+     *
+     * @throws LogicException When the access token entity does not support the claim
+     */
+    protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
+    {
+        parent::prepareAccessToken($accessToken);
+
+        if ($this->mayAct !== null) {
+            $this->requireMayActSupport($accessToken)->setMayAct($this->mayAct);
+        }
+    }
+
+    private function requireMayActSupport(AccessTokenEntityInterface $accessToken): MayActTokenInterface
+    {
+        return $accessToken instanceof MayActTokenInterface ? $accessToken : throw new LogicException(
+            'The access token entity must implement ' . MayActTokenInterface::class
+            . ' to keep the `may_act` claim of the refresh token'
+        );
     }
 
     /**

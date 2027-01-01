@@ -19,6 +19,7 @@ use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\DPoPClientEntityInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -126,6 +127,7 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
                     'user_id'          => $this->accessToken->getUserIdentifier(),
                     'expire_time'      => $this->refreshToken->getExpiryDateTime()->getTimestamp(),
                     ...$this->getRefreshTokenAuthenticationContext(),
+                    ...$this->getRefreshTokenMayAct(),
             ];
 
             $resources = $this->getRefreshTokenResources();
@@ -225,10 +227,24 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
     }
 
     /**
+     * The member of the refresh token that holds the `may_act` claim of the access token, so that the next access token
+     * gets it too (RFC 8693, section 4.4). A subclass that builds its own refresh token payload must add it. Otherwise a
+     * LogicException is thrown, because parties that the claim does not name could exchange the next access token.
+     *
+     * @return array{may_act?: array<array-key, mixed>}
+     */
+    protected function getRefreshTokenMayAct(): array
+    {
+        $mayAct = $this->accessToken instanceof MayActTokenInterface ? $this->accessToken->getMayAct() : null;
+
+        return $mayAct === null ? [] : ['may_act' => $mayAct];
+    }
+
+    /**
      * {@inheritdoc}
      *
-     * @throws LogicException Also if this is a refresh token that lost its DPoP binding, its resources or its
-     *                        authentication context
+     * @throws LogicException Also if this is a refresh token that lost its DPoP binding, its resources, its
+     *                        authentication context or its `may_act` claim
      */
     protected function encrypt(string $unencryptedData): string
     {
@@ -261,6 +277,12 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
                 throw new LogicException(
                     'The refresh token must keep the authentication context. Add getRefreshTokenAuthenticationContext() to'
                     . ' its payload'
+                );
+            }
+
+            if ($this->getRefreshTokenMayAct() !== [] && !isset($payload['may_act'])) {
+                throw new LogicException(
+                    'The refresh token must keep the `may_act` claim. Add getRefreshTokenMayAct() to its payload'
                 );
             }
         }

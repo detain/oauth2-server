@@ -50,11 +50,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Support for EC signing keys. Access tokens are signed and verified with ES256, ES384 or ES512 if the key has the curve P-256, P-384 or P-521, and with RS256 if it is an RSA key as before. This includes RFC 9068 access tokens, introspection, revocation and token exchange (Issue #1291)
 - Opt-in support for client authentication with a signed JWT (`private_key_jwt`, RFC 7523 as updated by RFC 10070): `AuthorizationServer::setClientAssertionValidator()` with a `ClientAssertionValidator`, `ClientAssertionEntityInterface` for the public keys of a client, and `ClientAssertionRepositoryInterface`, which protects assertions against replay (Issue #556)
 - `TokenServer::setClientAssertionValidator()` for the revocation and introspection endpoints, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces `private_key_jwt` with the accepted algorithms (Issue #556)
-- Optional `MayActTokenInterface` and `MayActTokenTrait` for access token entities, which add the `may_act` claim to access tokens. They are needed to exchange a token that has the claim
+- Optional `MayActTokenInterface` and `MayActTokenTrait` for access token entities, which add the `may_act` claim to access tokens. They are needed to exchange a token that has the claim. The claim is kept when the access token is refreshed, unless the application sets another one
 - Optional `IssuedTokenTypeAwareInterface` for response types, which the `TokenExchangeGrant` needs for the `issued_token_type` parameter. `BearerTokenResponse` implements it
 - Optional `SelfCheckingAccessTokenInterface` for access tokens, which lets the grants find out that a token cannot be issued before they use up a code or revoke the old tokens. `JwtProfileAccessTokenTrait` has the method
 - `AbstractGrant::prepareAccessToken()`, a protected method that is called before an access token is persisted
-- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources, or how and when the user authenticated
+- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources, how and when the user authenticated, or the `may_act` claim
 
 ### Changed
 
