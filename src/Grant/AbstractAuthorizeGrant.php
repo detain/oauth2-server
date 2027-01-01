@@ -33,7 +33,7 @@ use function http_build_query;
 use function preg_match;
 use function strlen;
 
-abstract class AbstractAuthorizeGrant extends AbstractGrant
+abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAuthorizationRequestGrantInterface
 {
     private const MAX_ACR_VALUES_LENGTH = 2048;
 
@@ -78,6 +78,14 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
     public function enableStepUpAuthentication(): void
     {
         $this->stepUpAuthenticationEnabled = true;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function authenticatePushedAuthorizationRequestClient(ServerRequestInterface $request): ClientEntityInterface
+    {
+        return $this->validateClient($request);
     }
 
     /**

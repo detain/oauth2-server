@@ -240,7 +240,10 @@ class AuthorizationServerMetadataTest extends TestCase
             ->setCodeChallengeMethodsSupported(['S256'])
             ->setAuthorizationResponseIssParameterSupported()
             ->setDeviceAuthorizationEndpoint('https://as.example/device_authorization')
+            ->setPushedAuthorizationRequestEndpoint('https://as.example/par')
+            ->setRequirePushedAuthorizationRequests()
             ->setProtectedResources(['https://api.example/v1?tenant=1'])
+            ->setAcrValuesSupported(['mfa'])
             ->setClientIdMetadataDocumentSupported(false)
             ->setAdditionalMember('userinfo_endpoint', 'https://as.example/userinfo');
 
@@ -269,10 +272,34 @@ class AuthorizationServerMetadataTest extends TestCase
             'code_challenge_methods_supported' => ['S256'],
             'authorization_response_iss_parameter_supported' => true,
             'device_authorization_endpoint' => 'https://as.example/device_authorization',
+            'pushed_authorization_request_endpoint' => 'https://as.example/par',
+            'require_pushed_authorization_requests' => true,
             'protected_resources' => ['https://api.example/v1?tenant=1'],
+            'acr_values_supported' => ['mfa'],
             'client_id_metadata_document_supported' => false,
             'userinfo_endpoint' => 'https://as.example/userinfo',
         ], $metadata->toArray());
+    }
+
+    public function testRequiredPushedAuthorizationRequestsNeedAnEndpoint(): void
+    {
+        $server = $this->createServer($this->createAuthCodeGrant());
+        $server->requirePushedAuthorizationRequests();
+
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer($server, self::ISSUER)
+            ->setAuthorizationEndpoint('https://as.example/authorize')
+            ->setTokenEndpoint('https://as.example/token');
+
+        try {
+            $metadata->toArray();
+            self::fail('The endpoint is missing');
+        } catch (LogicException $exception) {
+            self::assertStringContainsString('pushed_authorization_request_endpoint', $exception->getMessage());
+        }
+
+        $metadata->setPushedAuthorizationRequestEndpoint('https://as.example/par');
+
+        self::assertTrue($metadata->toArray()['require_pushed_authorization_requests']);
     }
 
     public function testUnsetAndEmptyMembersAreOmitted(): void

@@ -449,6 +449,20 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Invalid request URI error (RFC 9101, section 7).
+     */
+    public static function invalidRequestUri(?string $hint = null): static
+    {
+        return new static(
+            'The `request_uri` in the authorization request is invalid.',
+            40,
+            'invalid_request_uri',
+            400,
+            $hint
+        );
+    }
+
+    /**
      * Generate a HTTP response.
      */
     public function generateHttpResponse(ResponseInterface $response, bool $useFragment = false, int $jsonOptions = 0): ResponseInterface
@@ -506,6 +520,11 @@ class OAuthServerException extends Exception
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
         } elseif ($this->bearerChallenge !== null) {
             $headers['WWW-Authenticate'] = $this->getBearerChallengeHeader($this->bearerChallenge);
+        }
+
+        // Required with this status code, RFC 9110, section 15.5.6
+        if ($this->httpStatusCode === 405) {
+            $headers['Allow'] = 'POST';
         }
 
         return $headers;

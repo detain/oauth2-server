@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Access tokens whose entity implements `AuthenticationContextAwareInterface` carry the `acr` and `auth_time` claims, which stay the same when the token is refreshed
 - `ResourceServer::requireAuthentication()` to require certain `acr` values or a maximum authentication age, and `OAuthServerException::insufficientUserAuthentication()` for the challenge
 - `BearerTokenValidator` adds the request attributes `oauth_acr` and `oauth_auth_time` if the token has these claims
+- Support for pushed authorization requests (RFC 9126), enabled with `AuthorizationServer::enablePushedAuthorizationRequests()` and announced with `AuthorizationServerMetadata::setPushedAuthorizationRequestEndpoint()`
+- `AuthorizationServer::requirePushedAuthorizationRequests()` and `PushedAuthorizationRequestClientInterface` to refuse authorization requests that were not pushed, for all clients or per client
+- `OAuthServerException::invalidRequestUri()` and `OAuthServerException::unsupportedResponseType()`
 
 ### Changed
 

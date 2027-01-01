@@ -30,6 +30,7 @@ The following RFCs are implemented:
 - [RFC8628 "OAuth 2.0 Device Authorization Grant](https://tools.ietf.org/html/rfc8628)
 - [RFC8707 "Resource Indicators for OAuth 2.0"](https://tools.ietf.org/html/rfc8707)
 - [RFC9068 "JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens"](https://tools.ietf.org/html/rfc9068) (opt-in)
+- [RFC9126 "OAuth 2.0 Pushed Authorization Requests"](https://tools.ietf.org/html/rfc9126)
 - [RFC9207 "OAuth 2.0 Authorization Server Issuer Identification"](https://tools.ietf.org/html/rfc9207)
 - [RFC9470 "OAuth 2.0 Step Up Authentication Challenge Protocol"](https://tools.ietf.org/html/rfc9470)
 - [RFC9700 "Best Current Practice for OAuth 2.0 Security"](https://www.rfc-editor.org/rfc/rfc9700) (authorization server measures, some of them opt-in)

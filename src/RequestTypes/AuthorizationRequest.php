@@ -22,7 +22,7 @@ use LogicException;
 
 use function array_values;
 
-class AuthorizationRequest implements AuthorizationRequestInterface, AuthenticationRequirementsAwareInterface, ResourceIndicatorAwareInterface
+class AuthorizationRequest implements AuthorizationRequestInterface, AuthenticationRequirementsAwareInterface, PushedAuthorizationRequestAwareInterface, ResourceIndicatorAwareInterface
 {
     /**
      * The grant type identifier
@@ -87,6 +87,11 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
      * How and when the user authenticated (if reported)
      */
     protected ?AuthenticationContext $authenticationContext = null;
+
+    /**
+     * The request URI of a pushed authorization request
+     */
+    protected ?string $pushedRequestUri = null;
 
     public function getGrantTypeId(): string
     {
@@ -238,5 +243,15 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
     public function setAuthenticationContext(?AuthenticationContext $context): void
     {
         $this->authenticationContext = $context;
+    }
+
+    public function getPushedRequestUri(): ?string
+    {
+        return $this->pushedRequestUri;
+    }
+
+    public function setPushedRequestUri(?string $requestUri): void
+    {
+        $this->pushedRequestUri = $requestUri;
     }
 }

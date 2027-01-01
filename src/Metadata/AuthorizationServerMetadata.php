@@ -82,6 +82,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
         'code_challenge_methods_supported',
         'authorization_response_iss_parameter_supported',
         'device_authorization_endpoint',
+        'pushed_authorization_request_endpoint',
+        'require_pushed_authorization_requests',
         'protected_resources',
         'acr_values_supported',
         'client_id_metadata_document_supported',
@@ -123,7 +125,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
      *   this library accept, plus "none" if a grant is enabled that accepts public clients. Call
      *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that;
      * - authorization_response_iss_parameter_supported, if setIssuer() was called on every enabled grant that
-     *   uses the authorization endpoint (RFC 9207).
+     *   uses the authorization endpoint (RFC 9207);
+     * - require_pushed_authorization_requests, if that was required for all clients (RFC 9126).
      *
      * The endpoint URLs are not known to the library and have to be set afterwards.
      *
@@ -177,6 +180,10 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
         if ($issuers !== [] && !in_array(null, $issuers, true)) {
             $metadata->setAuthorizationResponseIssParameterSupported();
+        }
+
+        if ($server->requiresPushedAuthorizationRequests()) {
+            $metadata->setRequirePushedAuthorizationRequests();
         }
 
         // The implicit grant does not use the token endpoint
@@ -428,6 +435,24 @@ final class AuthorizationServerMetadata implements JsonSerializable
     }
 
     /**
+     * Set the pushed authorization request endpoint (RFC 9126 section 5). Clients may start to use it as soon as it is
+     * published, so call AuthorizationServer::enablePushedAuthorizationRequests() first.
+     */
+    public function setPushedAuthorizationRequestEndpoint(string $url): self
+    {
+        return $this->setEndpoint('pushed_authorization_request_endpoint', $url);
+    }
+
+    /**
+     * Tell clients that authorization requests are only accepted if they were pushed (RFC 9126 section 5). Do not set
+     * this if it is required for some clients only.
+     */
+    public function setRequirePushedAuthorizationRequests(bool $require = true): self
+    {
+        return $this->set('require_pushed_authorization_requests', $require);
+    }
+
+    /**
      * Set the protected resources that can be used with this server (RFC 9728 section 4).
      *
      * @param string[] $resources Resource identifiers: https URLs without a fragment
@@ -563,6 +588,15 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
         if ($grantTypes !== ['implicit'] && !isset($this->members['token_endpoint'])) {
             throw new LogicException('token_endpoint is required unless only the implicit grant type is supported');
+        }
+
+        if (
+            ($this->members['require_pushed_authorization_requests'] ?? false) === true
+            && !isset($this->members['pushed_authorization_request_endpoint'])
+        ) {
+            throw new LogicException(
+                'pushed_authorization_request_endpoint is required if authorization requests have to be pushed'
+            );
         }
 
         foreach (['token', 'revocation', 'introspection'] as $endpoint) {
