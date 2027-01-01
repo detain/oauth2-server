@@ -75,7 +75,7 @@ class PayloadGuardsTest extends TestCase
                 ];
                 $response = new RedirectResponse();
                 $response->setRedirectUri('https://client.example.com/cb?code=' . $this->encrypt(
-                    json_encode(array_diff_key($payload, [$this->missing => true]), JSON_THROW_ON_ERROR)
+                    json_encode(array_diff_key($payload, [(string) $this->missing => true]), JSON_THROW_ON_ERROR)
                 ));
 
                 return $response;
@@ -141,7 +141,7 @@ class PayloadGuardsTest extends TestCase
                     ...$this->getRefreshTokenAuthenticationContext(),
                 ];
                 $response->getBody()->write(
-                    $this->encrypt(json_encode(array_diff_key($payload, [$this->missing => true]), JSON_THROW_ON_ERROR))
+                    $this->encrypt(json_encode(array_diff_key($payload, [(string) $this->missing => true]), JSON_THROW_ON_ERROR))
                 );
 
                 return $response;

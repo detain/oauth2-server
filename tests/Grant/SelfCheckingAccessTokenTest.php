@@ -37,6 +37,7 @@ use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 
 use function array_map;
@@ -300,6 +301,7 @@ class SelfCheckingAccessTokenTest extends TestCase
         $server = new AuthorizationServer($clients, $accessTokens, $scopes, 'file://' . __DIR__ . '/../Stubs/private.key', $key);
         $server->enableGrantType(new ClientCredentialsGrant(), new DateInterval('PT1H'));
 
+        /** @var AuthCodeClaimRepositoryInterface&AuthCodeRepositoryInterface&Stub $codes */
         $codes = self::createStubForIntersectionOfInterfaces([
             AuthCodeRepositoryInterface::class,
             AuthCodeClaimRepositoryInterface::class,
@@ -317,6 +319,7 @@ class SelfCheckingAccessTokenTest extends TestCase
         $deviceCode->setUserIdentifier('123');
         $deviceCode->setUserApproved(true);
         $deviceCode->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+        /** @var DeviceCodeClaimRepositoryInterface&DeviceCodeRepositoryInterface&Stub $deviceCodes */
         $deviceCodes = self::createStubForIntersectionOfInterfaces([
             DeviceCodeRepositoryInterface::class,
             DeviceCodeClaimRepositoryInterface::class,

@@ -42,6 +42,7 @@ use LeagueTests\Stubs\PushedAuthorizationRequestRepository;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\UserEntity;
 use LogicException;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -231,6 +232,7 @@ class DPoPIntegrationTest extends TestCase
     private function createCustomGrant(ClientEntity $client): GrantTypeInterface
     {
         $client->setIdentifier('client');
+        /** @var GrantTypeInterface&MockObject&PushedAuthorizationRequestGrantInterface $grant */
         $grant = $this->createMockForIntersectionOfInterfaces([
             GrantTypeInterface::class,
             PushedAuthorizationRequestGrantInterface::class,
