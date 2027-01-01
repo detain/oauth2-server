@@ -46,7 +46,11 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
 use function json_decode;
+use function parse_str;
+use function parse_url;
 use function str_repeat;
+
+use const PHP_URL_QUERY;
 
 /**
  * DPoP together with the other extensions.
@@ -62,6 +66,8 @@ class DPoPIntegrationTest extends TestCase
 
     private PushedAuthorizationRequestRepository $requestRepository;
 
+    private bool $isIssuerConfigured = false;
+
     protected function setUp(): void
     {
         $this->key = new DPoPKey();
@@ -72,7 +78,8 @@ class DPoPIntegrationTest extends TestCase
     private function createAuthorizationServer(
         bool $required = false,
         bool $authenticated = true,
-        ClientEntity $client = new ClientEntity()
+        ClientEntity $client = new ClientEntity(),
+        ?AccessTokenRepositoryInterface $accessTokenRepository = null
     ): AuthorizationServer {
         $client->setIdentifier('client');
         $client->setRedirectUri('https://client.example.com/cb');
@@ -84,7 +91,7 @@ class DPoPIntegrationTest extends TestCase
 
         $server = new AuthorizationServer(
             $clientRepository,
-            $this->createMock(AccessTokenRepositoryInterface::class),
+            $accessTokenRepository ?? $this->createMock(AccessTokenRepositoryInterface::class),
             $scopeRepository,
             'file://' . __DIR__ . '/../Stubs/private.key',
             str_repeat('a', 32)
@@ -301,6 +308,62 @@ class DPoPIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The client can repeat the request with the same code and proof once the mistake is corrected.
+     */
+    public function testTokenThatCannotBeIssuedDoesNotUseUpTheProof(): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->method('getNewToken')->willReturnCallback(
+            function (ClientEntity $client): AccessTokenEntityInterface {
+                $token = self::createBoundJwtProfileToken();
+                $token->setClient($client);
+
+                if ($this->isIssuerConfigured) {
+                    $token->setIssuer('https://auth.example.com');
+                    $token->setDefaultAudience('https://api.example.com');
+                }
+
+                return $token;
+            }
+        );
+        $server = $this->createAuthorizationServer(accessTokenRepository: $accessTokenRepository);
+        $user = new UserEntity();
+        $user->setIdentifier('user');
+        $authorizationRequest = $this->push($server, [], null);
+        $authorizationRequest->setUser($user);
+        $authorizationRequest->setAuthorizationApproved(true);
+        $location = $server->completeAuthorizationRequest($authorizationRequest, new Response())->getHeaderLine('Location');
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $parameters);
+
+        $request = (new ServerRequest([], [], 'http://10.0.0.1/token', 'POST'))->withParsedBody([
+            'grant_type' => 'authorization_code',
+            'client_id' => 'client',
+            'redirect_uri' => 'https://client.example.com/cb',
+            'code' => $parameters['code'],
+            'code_verifier' => str_repeat('a', 43),
+        ])->withHeader('DPoP', $this->key->createProof('POST', 'https://auth.example.com/token'));
+
+        try {
+            $server->respondToAccessTokenRequest($request, new Response());
+            self::fail('The token was issued');
+        } catch (LogicException) {
+            self::assertSame([], $this->proofRepository->proofs);
+        }
+
+        $this->isIssuerConfigured = true;
+        $response = $server->respondToAccessTokenRequest($request, new Response());
+        self::assertSame('DPoP', json_decode((string) $response->getBody(), true)['token_type']);
+        self::assertNotSame([], $this->proofRepository->proofs);
+    }
+
+    private static function createBoundJwtProfileToken(): JwtProfileAccessTokenEntity&DPoPBoundTokenInterface
+    {
+        return new class () extends JwtProfileAccessTokenEntity implements DPoPBoundTokenInterface {
+            use DPoPBoundTokenTrait;
+        };
+    }
+
     public function testMetadata(): void
     {
         $metadata = AuthorizationServerMetadata::fromAuthorizationServer($this->createAuthorizationServer(), 'https://auth.example.com')
@@ -336,9 +399,7 @@ class DPoPIntegrationTest extends TestCase
     private function createToken(bool $jwtProfile, bool $bound): string
     {
         if ($jwtProfile) {
-            $token = new class () extends JwtProfileAccessTokenEntity implements DPoPBoundTokenInterface {
-                use DPoPBoundTokenTrait;
-            };
+            $token = self::createBoundJwtProfileToken();
             $token->setIssuer('https://auth.example.com');
             $token->setDefaultAudience('https://api.example.com');
         } else {

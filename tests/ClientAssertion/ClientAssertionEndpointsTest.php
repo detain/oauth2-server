@@ -11,12 +11,14 @@ use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Grant\TokenExchangeGrant;
 use League\OAuth2\Server\Handlers\TokenHandlerInterface;
+use League\OAuth2\Server\Handlers\TokenRevocationHandler;
 use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
@@ -47,6 +49,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
+use function array_unique;
 use function base64_encode;
 use function json_decode;
 use function json_encode;
@@ -122,7 +125,7 @@ class ClientAssertionEndpointsTest extends TestCase
         $this->isTokenRevoked = false;
 
         foreach (self::ENDPOINTS as $otherEndpoint) {
-            self::assertSame('The client assertion has been used before', $this->assertRefused($otherEndpoint, $request)->getHint());
+            self::assertSame('The client assertion has been used before', $this->assertRefused($otherEndpoint, $request)->getPrevious()?->getMessage());
         }
     }
 
@@ -158,7 +161,7 @@ class ClientAssertionEndpointsTest extends TestCase
     {
         foreach (['keys', 'public', 'secret'] as $clientId) {
             $request = self::createRequest(['client_id' => $clientId] + self::withAssertion());
-            self::assertSame('Client assertions are not supported', $this->assertRefused($endpoint, $request, false)->getHint());
+            self::assertSame('Client assertions are not supported', $this->assertRefused($endpoint, $request, false)->getPrevious()?->getMessage());
         }
 
         $this->assertRefused($endpoint, self::createRequest(['client_secret' => 'secret']), false);
@@ -172,6 +175,73 @@ class ClientAssertionEndpointsTest extends TestCase
 
         self::assertTrue($this->isSecretChecked);
         self::assertSame(0, $this->events);
+    }
+
+    /**
+     * Anyone can name a client in an assertion, and must not learn anything about it.
+     */
+    #[DataProvider('endpointProvider')]
+    public function testClientsCannotBeProbed(string $endpoint): void
+    {
+        $bodies = [];
+
+        foreach (['keys', 'no-keys', 'public', 'secret', 'unknown'] as $clientId) {
+            $exception = $this->assertRefused($endpoint, self::createRequest([
+                'client_id' => $clientId,
+                'client_assertion' => self::createAssertion($clientId, new DPoPKey('ES256')),
+            ] + self::TYPE));
+            $bodies[] = (string) $exception->generateHttpResponse(new Response())->getBody();
+        }
+
+        self::assertCount(1, array_unique($bodies));
+    }
+
+    /**
+     * Some clients send the parameters of the token request as well. They do not turn it into one.
+     */
+    public function testPushedRequestWithGrantType(): void
+    {
+        $request = self::createRequest(['grant_type' => 'authorization_code', 'response_type' => 'code'] + self::withAssertion());
+
+        self::assertSame(201, $this->send('pushed authorization request', $request)->getStatusCode());
+    }
+
+    /**
+     * Handlers that existed before client assertions may check the secret themselves.
+     */
+    public function testHandlerThatDoesNotCallValidateClientRefusesDowngrades(): void
+    {
+        $server = $this->createTokenServer();
+        $server->setTokenRevocationHandler(new class () extends TokenRevocationHandler {
+            protected function validateClient(ServerRequestInterface $request): ClientEntityInterface
+            {
+                [$clientId, $clientSecret] = $this->getClientCredentials($request);
+                $client = $this->getClientEntityOrFail($clientId, $request);
+
+                return $this->clientRepository->validateClient($clientId, $clientSecret, null)
+                    ? $client
+                    : throw OAuthServerException::invalidClient($request);
+            }
+        });
+        $token = ['token' => JwtFactory::create(['aud' => 'keys'])];
+
+        foreach ([[], self::withAssertion()] as $assertion) {
+            try {
+                $server->respondToTokenRevocationRequest(
+                    self::createRequest($token + ['client_secret' => 'secret'] + $assertion),
+                    new Response()
+                );
+                self::fail('The secret was accepted');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('invalid_client', $exception->getErrorType());
+                self::assertFalse($this->isSecretChecked);
+                self::assertFalse($this->isTokenRevoked);
+            }
+        }
+
+        $token = ['token' => JwtFactory::create(['aud' => 'secret'])];
+        $server->respondToTokenRevocationRequest(self::createRequest($token + ['client_id' => 'secret', 'client_secret' => 'secret']), new Response());
+        self::assertTrue($this->isTokenRevoked);
     }
 
     public function testAssertionIsNotStoredWithPushedRequest(): void
@@ -200,7 +270,7 @@ class ClientAssertionEndpointsTest extends TestCase
             'iss' => 'keys', 'sub' => 'keys', 'aud' => self::ISSUER, 'exp' => time() + 60,
         ]);
         $exception = $this->assertRefused('token', self::createRequest(['client_assertion' => $proof] + self::TYPE));
-        self::assertSame('The JWT is not a client assertion according to its `typ`', $exception->getHint());
+        self::assertSame('The JWT is not a client assertion according to its `typ`', $exception->getPrevious()?->getMessage());
 
         try {
             $this->send('token', self::createRequest(self::withAssertion())->withHeader('DPoP', self::createAssertion('keys')));
@@ -311,6 +381,7 @@ class ClientAssertionEndpointsTest extends TestCase
             $this->send($endpoint, $request, $isEnabled);
         } catch (OAuthServerException $exception) {
             self::assertSame('invalid_client', $exception->getErrorType());
+            self::assertNull($exception->getHint(), 'The client must not learn the reason');
             self::assertSame(401, $exception->getHttpStatusCode());
             self::assertSame(1, $this->events, 'The event must be emitted exactly once');
             self::assertFalse($this->isSecretChecked, 'The secret must not even be looked at');

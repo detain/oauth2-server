@@ -64,7 +64,7 @@ class ClientAssertionValidatorTest extends TestCase
         $claimed = $this->repository->claimed;
         self::assertCount(1, $claimed);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', array_keys($claimed)[0]);
-        self::assertSame(self::NOW + 60 + 60, $claimed[array_keys($claimed)[0]]->getTimestamp());
+        self::assertSame(self::NOW + 60 + 60 + 60, $claimed[array_keys($claimed)[0]]->getTimestamp());
     }
 
     /**
@@ -224,6 +224,19 @@ class ClientAssertionValidatorTest extends TestCase
         );
     }
 
+    public function testDepthIsLimited(): void
+    {
+        $nested = [];
+
+        for ($levels = 1; $levels < 14; ++$levels) {
+            $nested = [$nested];
+        }
+
+        // The claims are the first of 16 levels, and the content of the innermost array is the last
+        $this->assertAccepted(self::createAssertion(['x' => $nested]));
+        $this->assertRejected('The client assertion is malformed', self::createAssertion(['x' => [$nested]]));
+    }
+
     public function testRejectsManipulatedAssertion(): void
     {
         [$header, $claims, $signature] = explode('.', self::createAssertion());
@@ -296,8 +309,9 @@ class ClientAssertionValidatorTest extends TestCase
         $jwt = self::createAssertion(['exp' => self::NOW + 10.2]);
         $this->assertAccepted($jwt);
 
+        // A minute longer, for an assertion that expires before it is claimed, and for the clock of the storage
         foreach ($this->repository->claimed as $expiresAt) {
-            self::assertSame(self::NOW + 71, $expiresAt->getTimestamp());
+            self::assertSame(self::NOW + 71 + 60, $expiresAt->getTimestamp());
         }
 
         $repository = $this->repository;

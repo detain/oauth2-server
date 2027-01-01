@@ -78,6 +78,9 @@ class TokenServer implements EmitterAwareInterface
      * Let clients authenticate with a JWT that they sign with their private key (`private_key_jwt`, RFC 7523). Use the
      * same issuer and the same repository as for AuthorizationServer::setClientAssertionValidator(), or an assertion
      * could be used once at each of the two.
+     *
+     * If the authentication fails, the client only learns that it did. The reason is the message of the previous
+     * exception.
      */
     public function setClientAssertionValidator(ClientAssertionValidator $clientAssertionValidator): void
     {

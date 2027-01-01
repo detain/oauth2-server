@@ -854,6 +854,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         }
 
         $this->configureAccessToken($accessToken, $accessTokenTTL, $client, $resources, $this->issuedAuthenticationContext);
+        $this->claimDPoPProof();
 
         while ($maxGenerationAttempts-- > 0) {
             $accessToken->setIdentifier($this->generateUniqueIdentifier());

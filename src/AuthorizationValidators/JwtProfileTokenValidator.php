@@ -154,9 +154,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
         // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
         DPoPTokenBinding::check($request, $token->claims()->get('cnf'), $this->otherConfirmationMethods);
 
-        // Only DPoPTokenValidator may say that there was a proof
         $request = $request
-            ->withoutAttribute('oauth_dpop_jkt')
             ->withAttribute('oauth_access_token_id', $claims['jti'])
             ->withAttribute('oauth_client_id', $claims['client_id'])
             ->withAttribute('oauth_user_id', $claims['sub'])

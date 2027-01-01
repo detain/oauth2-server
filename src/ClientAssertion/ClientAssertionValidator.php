@@ -70,6 +70,13 @@ final class ClientAssertionValidator
     private const MAX_SIGNATURE_CHECKS = 5;
 
     /**
+     * How many seconds longer than an assertion is accepted its identifier is kept. An assertion can expire between
+     * parse() and authenticate(), and the clock of the storage may be ahead of this one. Without a margin it could be
+     * used again then.
+     */
+    private const STORAGE_MARGIN = 60;
+
+    /**
      * @var list<string>
      */
     private array $algorithms;
@@ -205,6 +212,30 @@ final class ClientAssertionValidator
      */
     public function authenticate(ClientAssertion $assertion, ClientEntityInterface $client): void
     {
+        $this->verify($assertion, $client);
+
+        /** @var non-empty-string $assertionId */
+        $assertionId = Base64Url::encode(
+            // Scoped to the client, so that no client can use up the identifiers of another one. The hashes have a fixed
+            // size, which keeps large values out of the storage and the two parts apart
+            hash('sha256', hash('sha256', $assertion->clientId) . '.' . $assertion->id, true)
+        );
+
+        // Last, so that nobody else can use up an assertion, and a rejected one leaves nothing behind
+        if ($this->assertionRepository->claimClientAssertion($assertionId, $assertion->expiresAt) === false) {
+            throw new InvalidClientAssertionException('The client assertion has been used before');
+        }
+    }
+
+    /**
+     * Verify that the client signed the assertion, without protection against replay.
+     *
+     * @internal
+     *
+     * @throws InvalidClientAssertionException
+     */
+    public function verify(ClientAssertion $assertion, ClientEntityInterface $client): void
+    {
         // A repository that ignores case, for example, may return another client than the one that was asked for
         if ($client->getIdentifier() !== $assertion->clientId) {
             throw new InvalidClientAssertionException('The client assertion was made for another client');
@@ -218,18 +249,6 @@ final class ClientAssertionValidator
 
         if (!$this->isSignedWithOneOf($this->selectKeys($keys, $assertion), $assertion)) {
             throw new InvalidClientAssertionException('The signature of the client assertion is invalid');
-        }
-
-        /** @var non-empty-string $assertionId */
-        $assertionId = Base64Url::encode(
-            // Scoped to the client, so that no client can use up the identifiers of another one. The hashes have a fixed
-            // size, which keeps large values out of the storage and the two parts apart
-            hash('sha256', hash('sha256', $assertion->clientId) . '.' . $assertion->id, true)
-        );
-
-        // Last, so that nobody else can use up an assertion, and a rejected one leaves nothing behind
-        if ($this->assertionRepository->claimClientAssertion($assertionId, $assertion->expiresAt) === false) {
-            throw new InvalidClientAssertionException('The client assertion has been used before');
         }
     }
 
@@ -275,7 +294,7 @@ final class ClientAssertionValidator
      *
      * @throws InvalidClientAssertionException
      *
-     * @return DateTimeImmutable When the assertion is no longer accepted
+     * @return DateTimeImmutable Until when the identifier of the assertion has to be kept
      */
     private function checkTime(array $claims): DateTimeImmutable
     {
@@ -303,7 +322,7 @@ final class ClientAssertionValidator
             }
         }
 
-        return (new DateTimeImmutable())->setTimestamp((int) ceil($expiry) + $this->leeway);
+        return (new DateTimeImmutable())->setTimestamp((int) ceil($expiry) + $this->leeway + self::STORAGE_MARGIN);
     }
 
     /**

@@ -102,10 +102,11 @@ class RefreshTokenGrant extends AbstractGrant
             $this->assertAuthenticationContextSupport($client, $scopes, $userId);
         }
 
-        $this->assertTokenCanBeIssued($client, $scopes, $userId);
-
         // Find out now if the access token cannot be issued, or the client would lose its old tokens
         $newAccessToken = $this->createCheckedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources, $authenticationContext);
+
+        // Last, as it uses up the DPoP proof
+        $this->assertTokenCanBeIssued($client, $scopes, $userId);
 
         // Use up the old refresh token, if the repository can do that atomically
         if (

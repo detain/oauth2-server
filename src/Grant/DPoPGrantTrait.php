@@ -94,12 +94,16 @@ trait DPoPGrantTrait
     }
 
     /**
+     * Use up the proof of the request, if there is a key that a token gets bound to.
+     *
      * @throws OAuthServerException If the proof has been used before
      */
     private function claimDPoPProof(): void
     {
-        // The key may also come from an authorization request, where the client has not proven anything
-        ($this->claimDPoPProof ?? throw new LogicException('An access token cannot be bound to a key without a proof'))();
+        if ($this->dpopKeyThumbprint !== null) {
+            // The key may also come from an authorization request, where the client has not proven anything
+            ($this->claimDPoPProof ?? throw new LogicException('An access token cannot be bound to a key without a proof'))();
+        }
     }
 
     /**
@@ -113,7 +117,8 @@ trait DPoPGrantTrait
     }
 
     /**
-     * Bind a new access token to the key of the request, if there is one.
+     * Bind a new access token to the key of the request, if there is one. This does not use up the proof, because the
+     * token may only be a copy to find out whether it can be issued.
      *
      * @throws OAuthServerException
      */
@@ -123,7 +128,6 @@ trait DPoPGrantTrait
 
         if ($this->dpopKeyThumbprint !== null) {
             $this->requireDPoPSupport($accessToken)->setDPoPKeyThumbprint($this->dpopKeyThumbprint);
-            $this->claimDPoPProof();
         }
     }
 

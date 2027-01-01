@@ -220,9 +220,8 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
         DPoPTokenBinding::check($request, $claims->get('cnf'), $this->otherConfirmationMethods);
 
-        // Return the request with additional attributes. Only DPoPTokenValidator may say that there was a proof
+        // Return the request with additional attributes
         $request = $request
-            ->withoutAttribute('oauth_dpop_jkt')
             ->withAttribute('oauth_access_token_id', $claims->get('jti'))
             ->withAttribute('oauth_client_id', $claims->get('aud')[0])
             ->withAttribute('oauth_user_id', $claims->get('sub'))

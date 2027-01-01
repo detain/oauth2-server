@@ -182,7 +182,6 @@ class DeviceCodeGrant extends AbstractGrant
         // If the restriction was removed from the access token, the client can still ask for the same resources on refresh
         $this->setGrantedResources($responseType, $resources === [] ? $requestedResources : $resources);
 
-        $this->assertTokenCanBeIssued($client, $finalizedScopes, $deviceCodeEntity->getUserIdentifier());
         $newAccessToken = $this->createCheckedAccessToken(
             $accessTokenTTL,
             $client,
@@ -190,6 +189,9 @@ class DeviceCodeGrant extends AbstractGrant
             $finalizedScopes,
             $resources
         );
+
+        // Last, as it uses up the DPoP proof
+        $this->assertTokenCanBeIssued($client, $finalizedScopes, $deviceCodeEntity->getUserIdentifier());
 
         // The whole request is known to be valid now, so the code can be used up
         if (

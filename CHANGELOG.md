@@ -62,7 +62,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator` rejects access tokens of the type `at+jwt` (RFC 9068), because it cannot check their audience
 - `BearerTokenValidator` and `JwtProfileTokenValidator` remove the request attributes that they know but that do not belong to the access token, for example `oauth_audience`
 - A `scope` parameter with more than 65,536 characters, and a token with more than 262,144 characters that is sent to the revocation or introspection endpoint, are refused with `invalid_request`. Before, a large value could exceed the memory limit
-- `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
+- `BearerTokenValidator` and `JwtProfileTokenValidator` reject access tokens with a `cnf` claim. Those with `cnf.jkt` are accepted with a DPoP proof by a resource server that has DPoP enabled. For other members, such as `x5t#S256`, the application has to state with `setOtherConfirmationMethods()` on the validator that it checks them
 - `psr/http-factory` and `psr/http-server-handler` are now direct dependencies (Issue #942)
 - `AuthorizationServer`, `ResourceServer` and `TokenServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
 - A confidential client that sends no secret, and a request whose `Authorization` header names no client, now get `invalid_client` (HTTP 401, code 4) instead of `invalid_request` (HTTP 400, code 3), and the `client.authentication.failed` event is emitted (Issue #792)
@@ -71,7 +71,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
 - Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 - `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
-- `BearerTokenValidator` and `JwtProfileTokenValidator` reject access tokens with a `cnf` claim. Those with `cnf.jkt` are accepted with a DPoP proof by a resource server that has DPoP enabled. For other members, such as `x5t#S256`, the application has to state with `setOtherConfirmationMethods()` on the validator that it checks them
 
 ### Deprecated
 

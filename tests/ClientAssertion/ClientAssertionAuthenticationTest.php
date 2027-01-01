@@ -13,6 +13,7 @@ use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AbstractGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
@@ -27,6 +28,7 @@ use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
 use LeagueTests\Stubs\ClientAssertionClientEntity;
@@ -41,6 +43,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 use function array_replace;
@@ -178,14 +181,14 @@ class ClientAssertionAuthenticationTest extends TestCase
             'client with a secret'         => [$type + ['client_assertion' => 'secret'], [], 'The client is not registered for client assertions'],
         ];
 
-        foreach ($requests as $name => [$body, $headers, $hint]) {
+        foreach ($requests as $name => [$body, $headers, $reason]) {
             // The checks are the same everywhere, so only the downgrades and one of each other kind are sent to all
-            $endpoints = $hint === $required || $name === 'and Basic' || $name === 'garbage, public client' || $name === 'invalid signature'
+            $endpoints = $reason === $required || $name === 'and Basic' || $name === 'garbage, public client' || $name === 'invalid signature'
                 ? self::ENDPOINTS
                 : ['client_credentials'];
 
             foreach ($endpoints as $endpoint) {
-                yield $name . ', ' . $endpoint => [$endpoint, $body, $headers, $hint];
+                yield $name . ', ' . $endpoint => [$endpoint, $body, $headers, $reason];
             }
         }
     }
@@ -195,11 +198,11 @@ class ClientAssertionAuthenticationTest extends TestCase
      * @param array<non-empty-string, string> $headers
      */
     #[DataProvider('refusedProvider')]
-    public function testRefuses(string $endpoint, array $body, array $headers, string $expectedHint): void
+    public function testRefuses(string $endpoint, array $body, array $headers, string $expectedReason): void
     {
         $exception = $this->assertRefused($this->createServer(), $endpoint, self::insertAssertion($body), $headers);
 
-        self::assertSame($expectedHint, $exception->getHint());
+        self::assertSame($expectedReason, $exception->getPrevious()?->getMessage());
         self::assertSame(
             isset($headers['Authorization']),
             $exception->generateHttpResponse(new Response())->hasHeader('WWW-Authenticate')
@@ -208,11 +211,13 @@ class ClientAssertionAuthenticationTest extends TestCase
 
     public function testUnknownClientIsReportedOnce(): void
     {
-        $this->assertRefused(
+        $exception = $this->assertRefused(
             $this->createServer(),
             'client_credentials',
             self::insertAssertion($this->withAssertion(['client_assertion' => 'unknown']))
         );
+
+        self::assertSame('The client in the client assertion does not exist', $exception->getPrevious()?->getMessage());
     }
 
     /**
@@ -225,7 +230,7 @@ class ClientAssertionAuthenticationTest extends TestCase
 
         foreach (['keys', 'public', 'secret'] as $clientId) {
             $exception = $this->assertRefused($server, $endpoint, $this->withAssertion(['client_id' => $clientId]));
-            self::assertSame('Client assertions are not supported', $exception->getHint());
+            self::assertSame('Client assertions are not supported', $exception->getPrevious()?->getMessage());
         }
 
         $this->assertRefused($server, $endpoint, ['client_id' => 'public', 'client_assertion' => 'x']);
@@ -279,7 +284,81 @@ class ClientAssertionAuthenticationTest extends TestCase
         $this->send($server, self::DEVICE_AUTHORIZATION, $request);
         $exception = $this->assertRefused($server, 'client_credentials', $request);
 
-        self::assertSame('The client assertion has been used before', $exception->getHint());
+        self::assertSame('The client assertion has been used before', $exception->getPrevious()?->getMessage());
+    }
+
+    /**
+     * Anyone can name a client in an assertion, and must not learn anything about it.
+     */
+    #[DataProvider('endpointProvider')]
+    public function testClientsCannotBeProbed(string $endpoint): void
+    {
+        $server = $this->createServer();
+        $responses = [];
+
+        foreach (['keys', 'no-keys', 'no-grants', 'public', 'secret', 'unknown'] as $clientId) {
+            $exception = $this->assertRefused($server, $endpoint, $this->withAssertion([
+                'client_id' => $clientId,
+                'client_assertion' => self::createAssertion($clientId, new DPoPKey('ES256')),
+            ]));
+            $response = $exception->generateHttpResponse(new Response());
+            $responses[$clientId] = [$response->getStatusCode(), $response->getHeaders(), (string) $response->getBody()];
+        }
+
+        foreach (['keys', 'secret', 'unknown'] as $clientId) {
+            $this->events = 0;
+            $exception = $this->catchException($this->createServer(), 'client_credentials', ['client_id' => $clientId, 'client_secret' => 'wrong']);
+            $response = $exception->generateHttpResponse(new Response());
+            $responses[$clientId . ', wrong secret'] = [$response->getStatusCode(), $response->getHeaders(), (string) $response->getBody()];
+        }
+
+        foreach ($responses as $clientId => $response) {
+            self::assertSame($responses['unknown'], $response, $clientId);
+        }
+    }
+
+    /**
+     * Grants that existed before client assertions may check the secret themselves.
+     */
+    public function testGrantThatDoesNotCallValidateClientRefusesDowngrades(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType(new class () extends AbstractGrant {
+            public function getIdentifier(): string
+            {
+                return 'custom';
+            }
+
+            public function respondToAccessTokenRequest(
+                ServerRequestInterface $request,
+                ResponseTypeInterface $responseType,
+                DateInterval $accessTokenTTL
+            ): ResponseTypeInterface {
+                [$clientId, $clientSecret] = $this->getClientCredentials($request);
+                $client = $this->getClientEntityOrFail($clientId, $request);
+
+                if (!$this->clientRepository->validateClient($clientId, $clientSecret, $this->getIdentifier())) {
+                    throw OAuthServerException::invalidClient($request);
+                }
+
+                $responseType->setAccessToken($this->issueAccessToken($accessTokenTTL, $client, null));
+
+                return $responseType;
+            }
+        });
+
+        $secret = ['client_id' => 'keys', 'client_secret' => 'secret'];
+        $exception = $this->assertRefused($server, 'custom', $secret);
+        self::assertSame(
+            'The client has to authenticate with a client assertion',
+            $exception->getPrevious()?->getMessage()
+        );
+        // The grant does not look at the assertion, so it must not count
+        $this->assertRefused($server, 'custom', $this->withAssertion($secret));
+        $this->assertRefused($server, 'custom', ['client_id' => 'keys']);
+
+        $this->send($server, 'custom', ['client_id' => 'secret', 'client_secret' => 'secret']);
+        self::assertSame(1, $this->issuedTokens);
     }
 
     public function testUnauthorizedGrantTypeDoesNotUseUpAssertion(): void
@@ -470,6 +549,7 @@ class ClientAssertionAuthenticationTest extends TestCase
         $exception = $this->catchException($server, $endpoint, $body, $headers);
 
         self::assertSame('invalid_client', $exception->getErrorType());
+        self::assertNull($exception->getHint(), 'The client must not learn the reason');
         self::assertSame(4, $exception->getCode());
         self::assertSame(401, $exception->getHttpStatusCode());
         self::assertSame(1, $this->events, 'The event must be emitted exactly once');

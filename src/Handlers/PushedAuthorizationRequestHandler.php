@@ -131,7 +131,9 @@ final class PushedAuthorizationRequestHandler
         }
 
         $query = $this->encodeAuthorizationParameters($request);
-        $authorizationHttpRequest = self::withQuery($request, $query);
+        // Without the body, as it arrives at the authorization endpoint. A `grant_type` in it would make it look like a token
+        // request, in which a grant wants the client to be authenticated
+        $authorizationHttpRequest = self::withQuery($request, $query)->withParsedBody(null);
         $parameters = $authorizationHttpRequest->getQueryParams();
 
         [$grantType, $client] = $this->authenticateClient($request, $authorizationHttpRequest, $grantTypes);

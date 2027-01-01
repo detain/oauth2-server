@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server;
 
+use League\OAuth2\Server\ClientAssertion\ClientAssertion;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionTrait;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -117,6 +118,11 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
      * getClientEntity might return null. By contrast, this method will
      * always either return a ClientEntityInterface or throw.
      *
+     * Except at the authorization endpoint, it also refuses a client that has
+     * to authenticate with a client assertion and did not, in case a subclass
+     * checks the client secret itself. To get the client, use
+     * validateClient().
+     *
      * @throws OAuthServerException
      */
     protected function getClientEntityOrFail(string $clientId, ServerRequestInterface $request): ClientEntityInterface
@@ -126,6 +132,14 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
         if ($client instanceof ClientEntityInterface === false) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
             throw OAuthServerException::invalidClient($request);
+        }
+
+        // The authorization endpoint, which only grants have, only identifies the client
+        if (
+            $request->getAttribute(ClientAssertion::class) instanceof ClientAssertion === false
+            && (!$this instanceof GrantTypeInterface || $this->canRespondToAccessTokenRequest($request))
+        ) {
+            $this->assertNoClientAssertionRequired($client, $request);
         }
 
         return $client;

@@ -181,7 +181,6 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $this->assertAuthenticationContextSupport($client, $scopes, $authCodePayload->user_id);
         }
 
-        $this->assertTokenCanBeIssued($client, $scopes, $authCodePayload->user_id);
         $newAccessToken = $this->createCheckedAccessToken(
             $accessTokenTTL,
             $client,
@@ -190,6 +189,9 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $resources,
             $authenticationContext
         );
+
+        // Last, as it uses up the DPoP proof
+        $this->assertTokenCanBeIssued($client, $scopes, $authCodePayload->user_id);
 
         // The whole request is known to be valid now, so the code can be used up
         $this->claimAuthCode($authCodePayload, $client, $request);
