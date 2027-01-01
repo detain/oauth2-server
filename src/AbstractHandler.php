@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server;
 
+use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionTrait;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
@@ -39,8 +41,9 @@ use function urldecode;
 /**
  * Client authentication and request parsing shared by the grants and the token handlers.
  */
-abstract class AbstractHandler implements EmitterAwareInterface
+abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertionAwareInterface
 {
+    use ClientAssertionTrait;
     use EmitterAwarePolyfill;
     use CryptTrait;
 
@@ -72,9 +75,16 @@ abstract class AbstractHandler implements EmitterAwareInterface
      */
     protected function validateClient(ServerRequestInterface $request): ClientEntityInterface
     {
+        $client = $this->validateClientAssertion($request);
+
+        if ($client !== null) {
+            return $client;
+        }
+
         [$clientId, $clientSecret] = $this->getClientCredentials($request);
 
         $client = $this->getClientEntityOrFail($clientId, $request);
+        $this->assertNoClientAssertionRequired($client, $request);
 
         // A missing secret is a failed authentication too (RFC 6749, section 5.2, "no client authentication included")
         if (

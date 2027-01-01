@@ -122,8 +122,9 @@ final class AuthorizationServerMetadata implements JsonSerializable
      * - response_types_supported, response_modes_supported and code_challenge_methods_supported, from the
      *   enabled grants that implement AuthorizationEndpointMetadataInterface;
      * - token_endpoint_auth_methods_supported: client_secret_basic and client_secret_post, which the grants in
-     *   this library accept, plus "none" if a grant is enabled that accepts public clients. Call
-     *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that;
+     *   this library accept, plus "none" if a grant is enabled that accepts public clients, and private_key_jwt with
+     *   its algorithms if there is a validator for client assertions. Call setTokenEndpointAuthMethodsSupported()
+     *   if your clients, or your custom grants, differ from that;
      * - authorization_response_iss_parameter_supported, if setIssuer() was called on every enabled grant that
      *   uses the authorization endpoint (RFC 9207);
      * - require_pushed_authorization_requests, if that was required for all clients (RFC 9126).
@@ -131,7 +132,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
      * The endpoint URLs are not known to the library and have to be set afterwards.
      *
      * @throws LogicException If no grant is enabled, the issuer is invalid, or a grant sends another issuer in its
-     *                        authorization responses, which clients have to reject
+     *                        authorization responses, which clients have to reject, or client assertions need
+     *                        another audience
      */
     public static function fromAuthorizationServer(AuthorizationServer $server, string $issuer): self
     {
@@ -198,6 +200,18 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
             if ($acceptsPublicClients) {
                 $authMethods[] = 'none';
+            }
+
+            $clientAssertionValidator = $server->getClientAssertionValidator();
+
+            if ($clientAssertionValidator !== null) {
+                // Clients use the issuer of the metadata as the audience, which would then always be refused
+                if ($clientAssertionValidator->getIssuer() !== $issuer) {
+                    throw new LogicException('The issuer for client assertions differs from the metadata');
+                }
+
+                $authMethods[] = 'private_key_jwt';
+                $metadata->setTokenEndpointAuthSigningAlgValuesSupported($clientAssertionValidator->getAlgorithms());
             }
 
             $metadata->setTokenEndpointAuthMethodsSupported($authMethods);

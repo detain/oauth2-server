@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Optional `RefreshTokenPolicyInterface` for the refresh token repository, which decides per token whether a refresh token is issued (Issue #1005)
 - PSR-15 middleware for the resource server, `ResourceServerRequestMiddleware` (Issue #942)
 - Support for EC signing keys. Access tokens are signed and verified with ES256, ES384 or ES512 if the key has the curve P-256, P-384 or P-521, and with RS256 if it is an RSA key as before. This includes RFC 9068 access tokens, introspection, revocation and token exchange (Issue #1291)
+- Opt-in support for client authentication with a signed JWT (`private_key_jwt`, RFC 7523 as updated by RFC 10070): `AuthorizationServer::setClientAssertionValidator()` with a `ClientAssertionValidator`, `ClientAssertionEntityInterface` for the public keys of a client, and `ClientAssertionRepositoryInterface`, which protects assertions against replay (Issue #556)
+- `TokenServer::setClientAssertionValidator()` for the revocation and introspection endpoints, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces `private_key_jwt` with the accepted algorithms (Issue #556)
 
 ### Changed
 
@@ -60,6 +62,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored (Issue #889)
 - Scopes with characters that RFC 6749 section 3.3 does not allow are refused with `invalid_scope` before the scope repository is asked. This includes the scopes of authorization codes and refresh tokens that were issued earlier (Issue #956)
 - `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
+- Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 
 ### Deprecated
 

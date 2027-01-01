@@ -13,6 +13,8 @@ declare(strict_types=1);
 namespace League\OAuth2\Server;
 
 use Defuse\Crypto\Key;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -22,6 +24,7 @@ use League\OAuth2\Server\Handlers\TokenRevocationHandler;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
+use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
@@ -41,6 +44,8 @@ class TokenServer implements EmitterAwareInterface
     private ?TokenHandlerInterface $tokenRevocationHandler = null;
 
     private ?TokenHandlerInterface $tokenIntrospectionHandler = null;
+
+    private ?ClientAssertionValidator $clientAssertionValidator = null;
 
     public function __construct(
         private ClientRepositoryInterface $clientRepository,
@@ -69,6 +74,16 @@ class TokenServer implements EmitterAwareInterface
         $this->tokenIntrospectionHandler = $handler;
     }
 
+    /**
+     * Let clients authenticate with a JWT that they sign with their private key (`private_key_jwt`, RFC 7523). Use the
+     * same issuer and the same repository as for AuthorizationServer::setClientAssertionValidator(), or an assertion
+     * could be used once at each of the two.
+     */
+    public function setClientAssertionValidator(ClientAssertionValidator $clientAssertionValidator): void
+    {
+        $this->clientAssertionValidator = $clientAssertionValidator;
+    }
+
     protected function getTokenRevocationHandler(): TokenHandlerInterface
     {
         return $this->configureHandler($this->tokenRevocationHandler ??= new TokenRevocationHandler());
@@ -81,6 +96,18 @@ class TokenServer implements EmitterAwareInterface
 
     private function configureHandler(TokenHandlerInterface $handler): TokenHandlerInterface
     {
+        if ($this->clientAssertionValidator !== null) {
+            // A handler that knows nothing about client assertions could let a client do without one
+            if (!$handler instanceof ClientAssertionAwareInterface) {
+                throw new LogicException(
+                    'The token handler must implement ' . ClientAssertionAwareInterface::class
+                    . ' to support client assertions'
+                );
+            }
+
+            $handler->setClientAssertionValidator($this->clientAssertionValidator);
+        }
+
         $handler->setClientRepository($this->clientRepository);
         $handler->setAccessTokenRepository($this->accessTokenRepository);
         $handler->setRefreshTokenRepository($this->refreshTokenRepository);

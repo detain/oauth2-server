@@ -16,6 +16,8 @@ use DateInterval;
 use Defuse\Crypto\Key;
 use Error;
 use InvalidArgumentException;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
+use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\DPoP\DPoPProof;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\Entities\PushedAuthorizationRequestClientInterface;
@@ -77,6 +79,8 @@ class AuthorizationServer implements EmitterAwareInterface
 
     private bool $dpopRequired = false;
 
+    private ?ClientAssertionValidator $clientAssertionValidator = null;
+
     /**
      * New server instance
      */
@@ -116,6 +120,10 @@ class AuthorizationServer implements EmitterAwareInterface
     {
         if ($accessTokenTTL === null) {
             $accessTokenTTL = new DateInterval('PT1H');
+        }
+
+        if ($this->clientAssertionValidator !== null) {
+            $this->passClientAssertionValidator($grantType, $this->clientAssertionValidator);
         }
 
         $grantType->setAccessTokenRepository($this->accessTokenRepository);
@@ -497,5 +505,44 @@ class AuthorizationServer implements EmitterAwareInterface
         $nonce = $this->dpopProofValidator?->getNonce();
 
         return $nonce === null || $nonce === $dpopProof->nonce ? $response : $response->withHeader('DPoP-Nonce', $nonce);
+    }
+
+    /**
+     * Let clients authenticate with a JWT that they sign with their private key (`private_key_jwt`, RFC 7523). This is
+     * for clients that implement ClientAssertionEntityInterface, for all grants, in any order with enableGrantType().
+     *
+     * @throws LogicException If a grant does not support it
+     */
+    public function setClientAssertionValidator(ClientAssertionValidator $clientAssertionValidator): void
+    {
+        foreach ($this->enabledGrantTypes as $grantType) {
+            $this->passClientAssertionValidator($grantType, $clientAssertionValidator);
+        }
+
+        $this->clientAssertionValidator = $clientAssertionValidator;
+    }
+
+    /**
+     * Get the validator for client assertions. Null if they are not enabled.
+     */
+    public function getClientAssertionValidator(): ?ClientAssertionValidator
+    {
+        return $this->clientAssertionValidator;
+    }
+
+    /**
+     * A grant that knows nothing about client assertions could let a client do without one.
+     */
+    private function passClientAssertionValidator(
+        GrantTypeInterface $grantType,
+        ClientAssertionValidator $clientAssertionValidator
+    ): void {
+        if (!$grantType instanceof ClientAssertionAwareInterface) {
+            throw new LogicException(
+                'The grant type must implement ' . ClientAssertionAwareInterface::class . ' to support client assertions'
+            );
+        }
+
+        $grantType->setClientAssertionValidator($clientAssertionValidator);
     }
 }

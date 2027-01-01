@@ -288,15 +288,10 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testClientSecretIsNotStored(): void
     {
-        $this->push($this->createServer(), $this->createPushRequest(self::CONFIDENTIAL + [
-            'client_assertion' => 'the-assertion',
-            'client_assertion_type' => 'the-type',
-        ]));
+        $this->push($this->createServer(), $this->createPushRequest(self::CONFIDENTIAL));
 
-        $payload = (string) json_encode($this->repository->payloads);
-        self::assertStringNotContainsString('secret', $payload);
-        self::assertStringNotContainsString('assertion', $payload);
-        self::assertStringNotContainsString('the-type', $payload);
+        // For client assertions see ClientAssertionEndpointsTest
+        self::assertStringNotContainsString('secret', (string) json_encode($this->repository->payloads));
     }
 
     public function testFullCodeFlow(): void
