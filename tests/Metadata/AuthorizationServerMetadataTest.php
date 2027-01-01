@@ -19,6 +19,7 @@ use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Grant\ImplicitGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use League\OAuth2\Server\Grant\TokenExchangeGrant;
 use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
@@ -27,6 +28,7 @@ use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
+use League\OAuth2\Server\TokenExchange\TokenExchangePolicyInterface;
 use LeagueTests\Stubs\GrantType;
 use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LogicException;
@@ -199,6 +201,21 @@ class AuthorizationServerMetadataTest extends TestCase
             ->toArray();
 
         self::assertSame($authMethods, $document['token_endpoint_auth_methods_supported']);
+    }
+
+    public function testTokenExchangeForPublicClientsIsNotHidden(): void
+    {
+        $grant = new TokenExchangeGrant(self::createStub(TokenExchangePolicyInterface::class));
+        $server = $this->createServer($grant);
+        $getMethods = static fn (): mixed => AuthorizationServerMetadata::fromAuthorizationServer($server, self::ISSUER)
+            ->setTokenEndpoint('https://as.example/token')
+            ->toArray()['token_endpoint_auth_methods_supported'];
+
+        self::assertSame(['client_secret_basic', 'client_secret_post'], $getMethods());
+
+        $grant->allowPublicClients();
+
+        self::assertSame(['client_secret_basic', 'client_secret_post', 'none'], $getMethods());
     }
 
     /**

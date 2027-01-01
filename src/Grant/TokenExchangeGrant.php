@@ -129,6 +129,11 @@ class TokenExchangeGrant extends AbstractGrant
         $this->publicClientsAllowed = true;
     }
 
+    public function arePublicClientsAllowed(): bool
+    {
+        return $this->publicClientsAllowed;
+    }
+
     /**
      * The number of actors that the `act` claim of a new token may have, prior ones included.
      */

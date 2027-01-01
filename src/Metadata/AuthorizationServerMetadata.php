@@ -24,6 +24,7 @@ use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Grant\ImplicitGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use League\OAuth2\Server\Grant\TokenExchangeGrant;
 use League\Uri\Exceptions\SyntaxError;
 use League\Uri\Uri;
 use LogicException;
@@ -179,7 +180,8 @@ final class AuthorizationServerMetadata implements JsonSerializable
                 || $grant instanceof AuthCodeGrant
                 || $grant instanceof DeviceCodeGrant
                 || $grant instanceof PasswordGrant
-                || $grant instanceof RefreshTokenGrant;
+                || $grant instanceof RefreshTokenGrant
+                || ($grant instanceof TokenExchangeGrant && $grant->arePublicClientsAllowed());
         }
 
         if (array_diff(array_filter($issuers, is_string(...)), [$issuer]) !== []) {
