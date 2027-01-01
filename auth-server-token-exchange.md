@@ -1,0 +1,168 @@
+---
+layout: default
+title: Token exchange grant
+permalink: /authorization-server/token-exchange-grant/
+---
+
+# Token exchange grant
+
+_This page describes the unreleased version of this fork._
+
+With [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693) a client exchanges a token that it has for another one. The usual case is an API that receives an access token and has to call a second API for the same user. It should not pass the token on. It exchanges it for one that is meant for the second API, has fewer scopes and tells who is acting for the user.
+
+**Nothing can be exchanged by default.** You choose which types of tokens are accepted, and a policy that you write decides about every single exchange.
+
+## Setup
+
+### The policy
+
+In this example the client `orders-api` may exchange tokens that were issued to the client `web-shop`, to call the stock API with the scope `stock:read`. Everything else is refused:
+
+~~~ php
+use League\OAuth2\Server\TokenExchange\TokenExchangeApproval;
+use League\OAuth2\Server\TokenExchange\TokenExchangePolicyInterface;
+use League\OAuth2\Server\TokenExchange\TokenExchangeRequest;
+
+class TokenExchangePolicy implements TokenExchangePolicyInterface
+{
+    public function authorize(TokenExchangeRequest $request): ?TokenExchangeApproval
+    {
+        $stockApi = 'https://stock.example.com';
+
+        if (
+            $request->getClient()->getIdentifier() !== 'orders-api'
+            || $request->getSubjectToken()->getClientIdentifier() !== 'web-shop'
+            || $request->getActorToken() !== null
+            || $request->getResources() !== [$stockApi]
+            || $request->getAudiences() !== []
+        ) {
+            return null; // refuse
+        }
+
+        return TokenExchangeApproval::delegation()
+            ->withResources([$stockApi])
+            ->withScopeLimit(['stock:read'])
+            ->withMaxLifetime(new \DateInterval('PT5M'));
+    }
+}
+~~~
+
+Write a policy as a list of what is allowed, and return `null` at the end. At least check **who** exchanges the token (`getClient()`), **whose** token it is (`getSubjectToken()`), and **where** the new token can be used (`getResources()` and `getAudiences()`). A policy that approves everything lets every client turn any token into one for any API.
+
+`null` results in an `invalid_request` error. To send another one, throw an `OAuthServerException`, for example `OAuthServerException::invalidTarget()`.
+
+### The access token entity
+
+~~~ php
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
+use League\OAuth2\Server\Entities\Traits\AccessTokenTrait;
+use League\OAuth2\Server\Entities\Traits\DelegatedTokenTrait;
+use League\OAuth2\Server\Entities\Traits\EntityTrait;
+use League\OAuth2\Server\Entities\Traits\ResourceRestrictedTokenTrait;
+use League\OAuth2\Server\Entities\Traits\TokenEntityTrait;
+
+class AccessTokenEntity implements AccessTokenEntityInterface, DelegatedTokenInterface, ResourceRestrictedTokenInterface
+{
+    use AccessTokenTrait;
+    use DelegatedTokenTrait;
+    use EntityTrait;
+    use ResourceRestrictedTokenTrait;
+    use TokenEntityTrait;
+}
+~~~
+
+`DelegatedTokenInterface` is needed for delegation, and `ResourceRestrictedTokenInterface` for tokens that are restricted to [resources](/authorization-server/resource-indicators/). Both also work with [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
+
+### The grant
+
+~~~ php
+use League\OAuth2\Server\Grant\TokenExchangeGrant;
+use League\OAuth2\Server\TokenExchange\IssuedAccessTokenValidator;
+use League\OAuth2\Server\TokenExchange\TokenType;
+
+$grant = new TokenExchangeGrant(new TokenExchangePolicy());
+
+// Accept access tokens of this authorization server
+$grant->enableSubjectTokenType(
+    TokenType::ACCESS_TOKEN,
+    new IssuedAccessTokenValidator($accessTokenRepository, 'file://path/to/public.key')
+);
+
+$server->enableGrantType($grant, new \DateInterval('PT10M'));
+~~~
+
+`IssuedAccessTokenValidator` accepts the default access tokens and JWT profile access tokens, and refuses expired and revoked ones.
+
+## The request
+
+The client sends a POST request to the token endpoint, with its credentials and these parameters:
+
+* `grant_type` with the value `urn:ietf:params:oauth:grant-type:token-exchange`
+* `subject_token` with the token to exchange
+* `subject_token_type` with the value `urn:ietf:params:oauth:token-type:access_token`
+* `resource` with the URI of the API that the new token is for, or `audience` with a name that only your policy knows
+* `scope` is optional. Without it the scopes of the subject token are requested
+* `actor_token` and `actor_token_type` are optional, see below
+
+~~~ json
+{
+  "access_token": "eyJ...",
+  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+  "token_type": "Bearer",
+  "expires_in": 300,
+  "scope": "stock:read"
+}
+~~~
+
+There is never a refresh token. The client exchanges the subject token again instead.
+
+## What an approval allows
+
+Without further calls, the new token gets nothing that the subject token does not have. A request that needs more fails, until you call the method for it:
+
+| The request or the policy wants | Without further calls | To allow it |
+| --- | --- | --- |
+| A scope that the subject token lacks | `invalid_scope` | `withScopesBeyondSubjectToken()` |
+| A token that outlives the subject token | The lifetime is shortened | `withLifetimeBeyondSubjectToken()` |
+| A `resource` that a restricted subject token is not valid for | `invalid_target` | `withResources()` |
+| An `audience` | `invalid_target` | `withResources()` |
+| No restriction, although the request or the subject token has one | The restriction is kept | `withoutResourceRestriction()` |
+| A subject or actor token that is bound to a key, without a proof | `invalid_request` | `withSenderConstrainedTokensAccepted()` |
+| A token that another client got for itself (client credentials) | `invalid_request` | `withClientAsSubject()` |
+
+* **A subject token without any resource restriction can be exchanged for any `resource`.** So always check `getResources()` in the policy.
+* `withScopeLimit()` and `withMaxLifetime()` restrict the new token further.
+* Think twice before you call `withClientAsSubject()`. The identifier of the other client becomes the **user** of the new token. If a user has the same identifier, the token gives access to that account.
+* A token that is bound to a [DPoP](/authorization-server/dpop/) key can be exchanged if the request has a proof made with that key. The new token is then bound to the key too. `withSenderConstrainedTokensAccepted()` skips this, so that somebody with a stolen token gets one that works without the key.
+
+## Delegation and impersonation
+
+* `TokenExchangeApproval::delegation()` keeps visible who acts for the user. The new token has an `act` claim, such as `"act": {"sub": "orders-api", "client_id": "orders-api"}`. Earlier actors are nested in it. The chain can have 5 actors, see `setMaxActorChainLength()`.
+* `TokenExchangeApproval::impersonation()` does not add an actor. An API can't tell the new token from one that the user's own client got. Actors that are already in the subject token are kept.
+
+Use delegation unless you have a reason not to.
+
+The resource server has the `act` claim as an array in the request attribute `oauth_actor`. Only the outermost actor matters for access control, the nested ones are for information.
+
+By default the actor is the client that makes the request. If another party acts, the client can send its token as `actor_token`. Accept a type of token for this with `enableActorTokenType()`, and check `getActorToken()` in the policy. If the subject token has a `may_act` claim, the actor has to match it.
+
+## Tokens of other issuers
+
+To accept other tokens, such as ID tokens or JWTs of a partner, implement `League\OAuth2\Server\TokenExchange\TokenValidatorInterface` and enable it for its token type. `validateToken()` has to check everything about the token: signature, issuer, validity period, revocation, its type, **and that it names your authorization server as the audience**. Otherwise somebody can use a token that a user gave to another application.
+
+The subject of the returned `ValidatedToken` has to be a user identifier of your server. Map the identifiers of the other issuer, don't take them over.
+
+## Logging and revocation
+
+The grant emits [`access_token.issued`](/authorization-server/events/) with a `League\OAuth2\Server\TokenExchange\TokenExchangedEvent`. Its `getTokenExchangeRequest()` has the client, the subject token and the actor token. Use it for an audit log, or to record which tokens belong together. The library does not revoke the new token when the subject token is revoked.
+
+## What can go wrong
+
+* Public clients get `unauthorized_client`. `allowPublicClients()` changes that, but then anyone with a stolen token can exchange it.
+* If the entity lacks an interface that the approval needs, the client gets a `server_error` without details. The previous exception says what is missing.
+* `BearerTokenValidator` only checks the resources of a token if you call [`setResourceIdentifiers()`](/resource-server/securing-your-api/#accept-only-tokens-for-this-api). Without that, a token for the stock API works everywhere.
+* If you use a [listener for resources](/authorization-server/resource-indicators/), it is also called here, after the policy.
+* A custom response type has to implement `IssuedTokenTypeAwareInterface`.
+* Only access tokens can be requested. Any other `requested_token_type` is refused.
