@@ -52,6 +52,32 @@ If you protected the private key with a passphrase, supply it when loading the k
 
 Pass the corresponding public key to `ResourceServer` to verify access token signatures.
 
+### Which keys are supported
+
+_EC keys are supported in the unreleased version of this fork._
+
+The key decides how access tokens are signed. There is no setting for the algorithm:
+
+| Key | Algorithm |
+| --- | --- |
+| RSA, at least 2048 bits | RS256 |
+| EC with the curve P-256 | ES256 |
+| EC with the curve P-384 | ES384 |
+| EC with the curve P-521 | ES512 |
+
+Any other key, such as a shorter RSA key, Ed25519 or the curve secp256k1, is refused with a `LogicException` when you create the server.
+
+Signatures of an EC key are much shorter, so the access tokens are too. To generate one:
+
+~~~ shell
+openssl ecparam -name prime256v1 -genkey -noout -out private.key
+openssl pkey -in private.key -pubout -out public.key
+~~~
+
+* **Everything that verifies your access tokens has to support the algorithm.** The resource server of this library does, in the same version. If other software verifies them, check that first. RFC 9068 only requires RS256 for [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
+* A server only knows one key. If you replace it, access tokens that were signed with the old one are rejected at once. Refresh tokens are not affected, so clients can get a new access token.
+* Keep the private key readable for the web server only (600 or 660), and the public key writable for its owner only (644). Otherwise a notice is raised.
+
 ## Generating encryption keys
 
 `AuthorizationServer` uses a separate encryption key to encrypt authorization codes and refresh tokens. It accepts a `string` password or a `\Defuse\Crypto\Key` object from the [Secure PHP Encryption Library](https://github.com/defuse/php-encryption).
