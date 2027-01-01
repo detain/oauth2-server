@@ -26,6 +26,7 @@ use League\OAuth2\Server\Entities\PushedAuthorizationRequestClientInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\DPoPGrantTypeInterface;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Handlers\PushedAuthorizationRequestHandler;
@@ -346,8 +347,11 @@ class AuthorizationServer implements EmitterAwareInterface
 
         $grantType = $this->enabledGrantTypes[$authRequest->getGrantTypeId()];
         $this->assertDPoPClientIsSupported($grantType, $authRequest);
+        $grantType = $this->withDPoP($grantType, self::getDPoPKeyThumbprint($authRequest));
         // A copy, see respondToAccessTokenRequest()
-        $grantType = clone $this->withDPoP($grantType, self::getDPoPKeyThumbprint($authRequest));
+        $grantType = $grantType instanceof AbstractAuthorizeGrant
+            ? $grantType->withAuthorizationRequest($authRequest)
+            : clone $grantType;
 
         if ($pushedRequestUri !== null) {
             $this->getPushedAuthorizationRequestHandler()->claimRequestUri($pushedRequestUri);

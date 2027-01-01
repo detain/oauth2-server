@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Optional `IssuedTokenTypeAwareInterface` for response types, which the `TokenExchangeGrant` needs for the `issued_token_type` parameter. `BearerTokenResponse` implements it
 - Optional `SelfCheckingAccessTokenInterface` for access tokens, which lets the grants find out that a token cannot be issued before they use up a code or revoke the old tokens. `JwtProfileAccessTokenTrait` has the method
 - `AbstractGrant::prepareAccessToken()`, a protected method that is called before an access token is persisted
+- A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources
 
 ### Changed
 

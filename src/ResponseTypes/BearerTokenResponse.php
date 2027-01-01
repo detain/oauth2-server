@@ -185,7 +185,8 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
     /**
      * The resources to store in the refresh token. A subclass that builds its
      * own refresh token payload must add them as `resources` unless the list is
-     * empty, or the next access token will not be restricted.
+     * empty. Otherwise a LogicException is thrown, because the next access token
+     * would not be restricted.
      *
      * A custom grant may restrict the access token without handing over the
      * granted resources. The refresh token must not be wider then.
@@ -219,22 +220,27 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
     /**
      * {@inheritdoc}
      *
-     * @throws LogicException Also if this is a refresh token that lost its DPoP binding
+     * @throws LogicException Also if this is a refresh token that lost its DPoP binding or its resources
      */
     protected function encrypt(string $unencryptedData): string
     {
-        $keyThumbprint = $this->getRefreshTokenBinding()['dpop_jkt'] ?? null;
+        $payload = json_decode($unencryptedData, true);
 
-        if ($keyThumbprint !== null) {
-            $payload = json_decode($unencryptedData, true);
+        if (is_array($payload) && isset($payload['refresh_token_id'])) {
+            $keyThumbprint = $this->getRefreshTokenBinding()['dpop_jkt'] ?? null;
 
-            if (
-                is_array($payload)
-                && isset($payload['refresh_token_id'])
-                && ($payload['dpop_jkt'] ?? null) !== $keyThumbprint
-            ) {
+            if ($keyThumbprint !== null && ($payload['dpop_jkt'] ?? null) !== $keyThumbprint) {
                 throw new LogicException(
                     'The refresh token must be bound to the DPoP key. Add getRefreshTokenBinding() to its payload'
+                );
+            }
+
+            $resources = $this->getRefreshTokenResources();
+
+            if ($resources !== [] && ($payload['resources'] ?? []) !== $resources) {
+                throw new LogicException(
+                    'The refresh token must keep the resources of the grant. Add getRefreshTokenResources() to its'
+                    . ' payload as `resources`'
                 );
             }
         }
