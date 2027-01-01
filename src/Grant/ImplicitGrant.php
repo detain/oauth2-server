@@ -162,6 +162,8 @@ class ImplicitGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
             $finalRedirectUri
         );
 
+        $this->refuseDPoPKeyThumbprint($request, $finalRedirectUri);
+
         $authorizationRequest = $this->createAuthorizationRequest();
         $authorizationRequest->setGrantTypeId($this->getIdentifier());
         $authorizationRequest->setClient($client);

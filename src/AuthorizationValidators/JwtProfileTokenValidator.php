@@ -68,6 +68,11 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
     private DateInterval $leeway;
 
     /**
+     * @var list<string>
+     */
+    private array $otherConfirmationMethods = [];
+
+    /**
      * @param CryptKeyInterface|string $publicKey          The public key of the authorization server
      * @param string                   $issuer             The exact "iss" value of the authorization server
      * @param string                   $resourceIdentifier The identifier of this resource server, which "aud" must contain
@@ -112,6 +117,18 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
     }
 
     /**
+     * Accept tokens that are bound to something other than a DPoP key. By default they are rejected, because nobody
+     * would notice if the application did not check the binding.
+     *
+     * @param list<string> $methods The members of the `cnf` claim that the application checks itself, such as `x5t#S256`
+     *                              for mutual TLS (RFC 8705)
+     */
+    public function setOtherConfirmationMethods(array $methods): void
+    {
+        $this->otherConfirmationMethods = $methods;
+    }
+
+    /**
      * {@inheritdoc}
      */
     public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
@@ -135,9 +152,11 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
         }
 
         // A token that is bound to a key must not be usable as a Bearer token, whether DPoP is enabled or not
-        DPoPTokenBinding::check($request, $token->claims()->get('cnf'));
+        DPoPTokenBinding::check($request, $token->claims()->get('cnf'), $this->otherConfirmationMethods);
 
+        // Only DPoPTokenValidator may say that there was a proof
         $request = $request
+            ->withoutAttribute('oauth_dpop_jkt')
             ->withAttribute('oauth_access_token_id', $claims['jti'])
             ->withAttribute('oauth_client_id', $claims['client_id'])
             ->withAttribute('oauth_user_id', $claims['sub'])

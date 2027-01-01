@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\Handlers;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -104,13 +105,17 @@ final class PushedAuthorizationRequestHandler
      * Respond to a request to the pushed authorization request endpoint (RFC 9126 section 2).
      *
      * @param GrantTypeInterface[] $grantTypes
+     * @param (Closure(GrantTypeInterface, ServerRequestInterface, AuthorizationRequestInterface): void)|null $beforeStoring
+     *        Called with the authorization request in both forms, once the client is authenticated and the request turned
+     *        out to be valid. Nothing is stored if it throws
      *
      * @throws OAuthServerException Never with a redirect, because the client itself is waiting for the answer
      */
     public function respondToRequest(
         ServerRequestInterface $request,
         ResponseInterface $response,
-        array $grantTypes
+        array $grantTypes,
+        ?Closure $beforeStoring = null
     ): ResponseInterface {
         if ($request->getMethod() !== 'POST') {
             throw new class ('The request method must be POST.', 3, 'invalid_request', 405) extends OAuthServerException {
@@ -167,6 +172,10 @@ final class PushedAuthorizationRequestHandler
 
         // Find out now rather than when the user arrives
         self::requireRequestUriSupport($authorizationRequest);
+
+        if ($beforeStoring !== null) {
+            $beforeStoring($grantType, $authorizationHttpRequest, $authorizationRequest);
+        }
 
         $now = self::now();
         $expiresAt = $now->add($this->requestUriTTL);

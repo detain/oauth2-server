@@ -31,7 +31,6 @@ use League\OAuth2\Server\RequestAuthCodeReusedEvent;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestRefreshTokenEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
-use League\OAuth2\Server\RequestTypes\DPoPAuthorizationRequestInterface;
 use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LogicException;
@@ -601,14 +600,8 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
                 'resources'             => $resources,
                 ...$authenticationContext?->toPayload() ?? [],
+                ...$this->getAuthCodeBinding($authorizationRequest),
             ];
-
-            if (
-                $authorizationRequest instanceof DPoPAuthorizationRequestInterface
-                && $authorizationRequest->getDPoPKeyThumbprint() !== null
-            ) {
-                $payload['dpop_jkt'] = $authorizationRequest->getDPoPKeyThumbprint();
-            }
 
             $jsonPayload = json_encode($payload);
 

@@ -199,6 +199,32 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
     /**
      * {@inheritdoc}
+     *
+     * @throws LogicException Also if this is an authorization code that lost its DPoP binding
+     */
+    protected function encrypt(string $unencryptedData): string
+    {
+        $this->assertCodeIsBound($unencryptedData);
+
+        return parent::encrypt($unencryptedData);
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @throws LogicException
+     * @throws OAuthServerException If this is a code or refresh token that is bound to another DPoP key
+     */
+    protected function decrypt(string $encryptedData): string
+    {
+        $data = parent::decrypt($encryptedData);
+        $this->assertPayloadIsNotBoundToAnotherKey($data);
+
+        return $data;
+    }
+
+    /**
+     * {@inheritdoc}
      */
     protected function getClientEntityOrFail(string $clientId, ServerRequestInterface $request): ClientEntityInterface
     {

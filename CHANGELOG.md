@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
 - Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 - `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
+- `BearerTokenValidator` and `JwtProfileTokenValidator` reject access tokens with a `cnf` claim. Those with `cnf.jkt` are accepted with a DPoP proof by a resource server that has DPoP enabled. For other members, such as `x5t#S256`, the application has to state with `setOtherConfirmationMethods()` on the validator that it checks them
 
 ### Deprecated
 

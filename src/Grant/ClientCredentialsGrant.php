@@ -49,6 +49,8 @@ class ClientCredentialsGrant extends AbstractGrant
 
         $resources = $this->resolveResources($request, $client, null, $finalizedScopes, $this->getRequestedResources($request));
 
+        $this->assertTokenCanBeIssued($client, $finalizedScopes, null);
+
         // Issue and persist access token
         $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, null, $finalizedScopes, $resources);
 

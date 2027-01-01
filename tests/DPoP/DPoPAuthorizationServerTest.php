@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LeagueTests\DPoP;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
@@ -12,6 +13,7 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\UnencryptedToken;
 use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -32,7 +34,10 @@ use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
+use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
+use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
@@ -43,6 +48,7 @@ use LeagueTests\Stubs\DPoPClientEntity;
 use LeagueTests\Stubs\DPoPKey;
 use LeagueTests\Stubs\FixedDPoPNonceRepository;
 use LeagueTests\Stubs\InMemoryDPoPProofRepository;
+use LeagueTests\Stubs\OverriddenIssueAccessTokenTrait;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
@@ -50,14 +56,18 @@ use LeagueTests\Stubs\UserEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 
 use function in_array;
 use function json_decode;
+use function json_encode;
 use function parse_str;
 use function parse_url;
 use function str_repeat;
 
+use const JSON_THROW_ON_ERROR;
 use const PHP_URL_QUERY;
 
 class DPoPAuthorizationServerTest extends TestCase
@@ -87,9 +97,14 @@ class DPoPAuthorizationServerTest extends TestCase
 
     private ?DeviceCodeEntity $deviceCode = null;
 
+    private InMemoryDPoPProofRepository $proofRepository;
+
+    private bool $clientAuthenticates = true;
+
     protected function setUp(): void
     {
         $this->key = new DPoPKey();
+        $this->proofRepository = new InMemoryDPoPProofRepository();
         $this->client = $this->createClient(new ClientEntity(), false);
     }
 
@@ -116,7 +131,7 @@ class DPoPAuthorizationServerTest extends TestCase
     {
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
         $clientRepository->method('getClientEntity')->willReturnCallback(fn (): ClientEntityInterface => $this->client);
-        $clientRepository->method('validateClient')->willReturn(true);
+        $clientRepository->method('validateClient')->willReturnCallback(fn (): bool => $this->clientAuthenticates);
 
         $scope = new ScopeEntity();
         $scope->setIdentifier('read');
@@ -224,7 +239,7 @@ class DPoPAuthorizationServerTest extends TestCase
     private function createProofValidator(?FixedDPoPNonceRepository $nonceRepository = null): DPoPProofValidator
     {
         return new DPoPProofValidator(
-            new InMemoryDPoPProofRepository(),
+            $this->proofRepository,
             'https://auth.example.com',
             nonceRepository: $nonceRepository
         );
@@ -744,5 +759,409 @@ class DPoPAuthorizationServerTest extends TestCase
         $response = $request('nonce-2');
         self::assertSame(200, $response->getStatusCode());
         self::assertFalse($response->hasHeader('DPoP-Nonce'));
+    }
+
+    private static function createUser(): UserEntity
+    {
+        $user = new UserEntity();
+        $user->setIdentifier('user');
+
+        return $user;
+    }
+
+    #[DataProvider('grantProvider')]
+    public function testProofIsNotUsedUpBeforeTheRequestTurnsOutToBeValid(string $grant): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+        $parameters = $this->prepareGrant($server, $grant);
+        $this->client = $this->createClient(new ClientEntity(), true);
+
+        if ($this->deviceCode !== null) {
+            $this->deviceCode->setClient($this->client);
+        }
+
+        $proof = $this->createProof();
+        $this->clientAuthenticates = false;
+
+        // Anyone could fill the storage otherwise
+        try {
+            $this->requestToken($server, $parameters, $proof);
+            self::fail('The client was not authenticated');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_client', $exception->getErrorType());
+        }
+
+        self::assertSame([], $this->proofRepository->proofs);
+
+        $this->clientAuthenticates = true;
+        $this->assertBound($this->requestToken($server, $parameters, $proof), $this->key);
+        self::assertCount(1, $this->proofRepository->proofs);
+
+        // The proof has been used up by now, and this is noticed before anything happens
+        $parameters = $this->prepareGrant($server, $grant);
+        $this->persistedAccessTokens = $this->revoked = [];
+        $this->assertTokenRequestFails($server, $parameters, $proof, 'invalid_dpop_proof', 'used before');
+    }
+
+    /**
+     * For grants that issue their tokens in their own way.
+     */
+    private function createCustomToken(ClientEntityInterface $client): DPoPAccessTokenEntity
+    {
+        $token = new DPoPAccessTokenEntity();
+        $token->setIdentifier('custom');
+        $token->setClient($client);
+        $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+        $token->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key', null, false));
+
+        return $token;
+    }
+
+    public function testProofIsUsedUpIfTheGrantDoesNotDoIt(): void
+    {
+        $token = $this->createCustomToken($this->client);
+        $grant = new class ($token) extends AbstractGrant {
+            public function __construct(private DPoPAccessTokenEntity $token)
+            {
+            }
+
+            public function getIdentifier(): string
+            {
+                return 'custom';
+            }
+
+            public function withDPoP(bool $required, ?string $keyThumbprint = null, ?Closure $claimProof = null): static
+            {
+                if ($keyThumbprint !== null) {
+                    $this->token->setDPoPKeyThumbprint($keyThumbprint);
+                }
+
+                return $this;
+            }
+
+            public function respondToAccessTokenRequest(
+                ServerRequestInterface $request,
+                ResponseTypeInterface $responseType,
+                DateInterval $accessTokenTTL
+            ): ResponseTypeInterface {
+                $responseType->setAccessToken($this->token);
+
+                return $responseType;
+            }
+        };
+        $server = $this->createServer($this->createProofValidator());
+        $server->enableGrantType($grant);
+        $proof = $this->createProof();
+
+        $this->assertBound($this->requestToken($server, ['grant_type' => 'custom'], $proof), $this->key);
+        self::assertCount(1, $this->proofRepository->proofs);
+        $this->assertTokenRequestFails($server, ['grant_type' => 'custom'], $proof, 'invalid_dpop_proof', 'used before');
+    }
+
+    public function testRequiredForOneClientIfIssueAccessTokenIsOverridden(): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+        $this->client = $this->createClient(new DPoPClientEntity(), true);
+        $this->approveDevice();
+        $userRepository = $this->createMock(UserRepositoryInterface::class);
+        $userRepository->method('getUserEntityByUserCredentials')->willReturn(self::createUser());
+        $deviceCodeRepository = $this->createMock(DeviceCodeRepositoryInterface::class);
+        $deviceCodeRepository->method('getDeviceCodeEntityByDeviceCode')->willReturn($this->deviceCode);
+        $authCodeRepository = $this->createMock(AuthCodeRepositoryInterface::class);
+        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
+        $ttl = new DateInterval('PT10M');
+        $parameters = [...$this->authorize($server), 'username' => 'a', 'password' => 'b', 'device_code' => 'device'];
+
+        $grants = [
+            new class ($authCodeRepository, $refreshTokenRepository, $ttl) extends AuthCodeGrant {
+                use OverriddenIssueAccessTokenTrait;
+            },
+            new class () extends ClientCredentialsGrant {
+                use OverriddenIssueAccessTokenTrait;
+            },
+            new class ($deviceCodeRepository, $refreshTokenRepository, $ttl, 'https://a') extends DeviceCodeGrant {
+                use OverriddenIssueAccessTokenTrait;
+            },
+            new class ($userRepository, $refreshTokenRepository) extends PasswordGrant {
+                use OverriddenIssueAccessTokenTrait;
+            },
+        ];
+
+        foreach ($grants as $grant) {
+            $server->enableGrantType($grant);
+            $parameters['grant_type'] = $grant->getIdentifier();
+            $this->assertTokenRequestFails($server, $parameters, null, 'invalid_dpop_proof', 'required');
+        }
+    }
+
+    /**
+     * A grant that knows nothing about DPoP.
+     */
+    private function createUnawareGrant(?AuthorizationRequestInterface $authorizationRequest = null): GrantTypeInterface
+    {
+        $grant = $this->createMock(GrantTypeInterface::class);
+        $grant->method('getIdentifier')->willReturn('custom');
+        $grant->method('canRespondToAuthorizationRequest')->willReturnCallback(
+            static fn (ServerRequestInterface $request): bool => $request->getQueryParams()['response_type'] === 'custom'
+        );
+        $grant->method('validateAuthorizationRequest')->willReturn($authorizationRequest ?? new AuthorizationRequest());
+        $grant->method('canRespondToAccessTokenRequest')->willReturnCallback(
+            static fn (ServerRequestInterface $request): bool => ((array) $request->getParsedBody())['grant_type'] === 'custom'
+        );
+        $grant->method('respondToAccessTokenRequest')->willReturnCallback(
+            function (ServerRequestInterface $request, ResponseTypeInterface $responseType): ResponseTypeInterface {
+                $responseType->setAccessToken($this->createCustomToken($this->client));
+
+                return $responseType;
+            }
+        );
+
+        return $grant;
+    }
+
+    /**
+     * @param callable(): mixed $action
+     */
+    private static function assertLogicException(string $message, callable $action): void
+    {
+        try {
+            $action();
+        } catch (LogicException $exception) {
+            self::assertStringContainsString($message, $exception->getMessage());
+
+            return;
+        }
+
+        self::fail('There was no exception');
+    }
+
+    public function testUnawareGrantCannotBypassTheRequirement(): void
+    {
+        $authorizationRequest = new AuthorizationRequest();
+        $authorizationRequest->setGrantTypeId('custom');
+        $grant = $this->createUnawareGrant($authorizationRequest);
+        $parameters = ['response_type' => 'custom'];
+
+        $server = $this->createServer($this->createProofValidator());
+        $server->enableGrantType($grant);
+
+        // Nothing is required, and the grant did not set a client
+        $this->validateAuthorizationRequest($server, $parameters);
+        $server->completeAuthorizationRequest($authorizationRequest, new Response());
+        $authorizationRequest->setClient($this->client);
+        $this->validateAuthorizationRequest($server, $parameters);
+        self::assertNotBound($this->requestToken($server, ['grant_type' => 'custom']));
+
+        // One client has to use DPoP, whether the server supports it or not
+        $this->client = $this->createClient(new DPoPClientEntity(), false);
+        $authorizationRequest->setClient($this->client);
+        $disabled = $this->createServer(null);
+        $disabled->enableGrantType($grant);
+
+        foreach ([$server, $disabled] as $each) {
+            self::assertLogicException('DPoPGrantTypeInterface', fn () => $this->validateAuthorizationRequest($each, $parameters));
+            self::assertLogicException(
+                'DPoPGrantTypeInterface',
+                static fn () => $each->completeAuthorizationRequest($authorizationRequest, new Response())
+            );
+            $this->assertTokenRequestFails($each, ['grant_type' => 'custom'], null, 'invalid_dpop_proof', 'required');
+        }
+
+        // All clients have to
+        $this->client = $this->createClient(new ClientEntity(), false);
+        $authorizationRequest->setClient($this->client);
+        $server = $this->createServer($this->createProofValidator(), true);
+        $server->enableGrantType($grant);
+
+        self::assertLogicException('DPoPGrantTypeInterface', fn () => $this->validateAuthorizationRequest($server, $parameters));
+        self::assertLogicException(
+            'DPoPGrantTypeInterface',
+            static fn () => $server->completeAuthorizationRequest($authorizationRequest, new Response())
+        );
+        $this->assertTokenRequestFails($server, ['grant_type' => 'custom'], null, 'invalid_dpop_proof', 'required');
+    }
+
+    public function testThumbprintParameterIsNotIgnoredByGrants(): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+        $server->enableGrantType($this->createUnawareGrant());
+
+        self::assertLogicException('dpop_jkt', fn () => $this->validateAuthorizationRequest(
+            $server,
+            ['response_type' => 'custom', 'dpop_jkt' => $this->key->getThumbprint()]
+        ));
+        $this->validateAuthorizationRequest($server, ['response_type' => 'custom', 'dpop_jkt' => '']);
+
+        $server = $this->createServer(null);
+        $server->enableGrantType($this->createUnawareGrant());
+        $this->validateAuthorizationRequest($server, ['response_type' => 'custom', 'dpop_jkt' => 'a']);
+    }
+
+    public function testImplicitGrantRefusesTheThumbprintParameter(): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+
+        foreach ([$this->key->getThumbprint(), 'a', ['a']] as $value) {
+            try {
+                $this->validateAuthorizationRequest($server, ['response_type' => 'token', 'dpop_jkt' => $value]);
+                self::fail('The client would get a Bearer token');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('invalid_request', $exception->getErrorType());
+                self::assertStringContainsString('DPoP', (string) $exception->getHint());
+                self::assertSame(self::REDIRECT_URI . '#state=xyz', $exception->getRedirectUri());
+            }
+        }
+
+        $this->validateAuthorizationRequest($server, ['response_type' => 'token', 'dpop_jkt' => '']);
+        $request = $this->validateAuthorizationRequest($this->createServer(null), ['response_type' => 'token', 'dpop_jkt' => 'a']);
+
+        // A subclass may have let the parameter pass
+        self::assertInstanceOf(AuthorizationRequest::class, $request);
+        $request->setDPoPKeyThumbprint('0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I');
+        $request->setUser(self::createUser());
+        $request->setAuthorizationApproved(true);
+
+        self::assertLogicException(
+            'without a proof',
+            static fn () => $server->completeAuthorizationRequest($request, new Response())
+        );
+        self::assertSame([], $this->persistedAccessTokens);
+    }
+
+    /**
+     * A grant that builds its own authorization code, like those that add a nonce for OpenID Connect.
+     */
+    private function createCustomCodeGrant(bool $withBinding): AuthCodeGrant
+    {
+        $authCodeRepository = $this->createMock(AuthCodeRepositoryInterface::class);
+        $authCodeRepository->method('getNewAuthCode')->willReturn(new AuthCodeEntity());
+        $refreshTokenRepository = $this->createMock(RefreshTokenRepositoryInterface::class);
+
+        return new class ($authCodeRepository, $refreshTokenRepository, $withBinding) extends AuthCodeGrant {
+            public function __construct(
+                AuthCodeRepositoryInterface $authCodeRepository,
+                RefreshTokenRepositoryInterface $refreshTokenRepository,
+                private bool $withBinding
+            ) {
+                parent::__construct($authCodeRepository, $refreshTokenRepository, new DateInterval('PT10M'));
+            }
+
+            public function completeAuthorizationRequest(AuthorizationRequestInterface $authorizationRequest): ResponseTypeInterface
+            {
+                $code = $this->issueAuthCode(
+                    new DateInterval('PT10M'),
+                    $authorizationRequest->getClient(),
+                    'user',
+                    $authorizationRequest->getRedirectUri()
+                );
+                $payload = [
+                    'auth_code_id' => $code->getIdentifier(),
+                    'nonce' => 'nonce',
+                    ...($this->withBinding ? $this->getAuthCodeBinding($authorizationRequest) : []),
+                ];
+                $response = new RedirectResponse();
+                $response->setRedirectUri($this->makeRedirectUri(
+                    (string) $authorizationRequest->getRedirectUri(),
+                    ['code' => $this->encrypt(json_encode($payload, JSON_THROW_ON_ERROR))]
+                ));
+
+                return $response;
+            }
+
+            public function respondToAccessTokenRequest(
+                ServerRequestInterface $request,
+                ResponseTypeInterface $responseType,
+                DateInterval $accessTokenTTL
+            ): ResponseTypeInterface {
+                $client = $this->validateClient($request);
+                $this->decrypt((string) $this->getRequestParameter('code', $request));
+                $responseType->setAccessToken($this->issueAccessToken($accessTokenTTL, $client, 'user'));
+
+                return $responseType;
+            }
+        };
+    }
+
+    public function testCustomCodeCannotLoseItsBinding(): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+        $server->enableGrantType($this->createCustomCodeGrant(false));
+
+        self::assertLogicException('getAuthCodeBinding()', fn () => $this->authorize($server, $this->key->getThumbprint()));
+
+        // There is nothing to lose
+        self::assertNotBound($this->requestToken($server, $this->authorize($server)));
+    }
+
+    public function testBindingOfTheCodeIsCheckedEvenIfTheGrantDoesNotDoIt(): void
+    {
+        $server = $this->createServer($this->createProofValidator());
+        $server->enableGrantType($this->createCustomCodeGrant(true));
+        $parameters = $this->authorize($server, $this->key->getThumbprint());
+
+        $this->assertTokenRequestFails($server, $parameters, null, 'invalid_grant', 'another DPoP key');
+        $this->assertTokenRequestFails($server, $parameters, $this->createProof(new DPoPKey()), 'invalid_grant', 'another DPoP key');
+        self::assertSame([], $this->proofRepository->proofs);
+        $this->assertBound($this->requestToken($server, $parameters, $this->createProof()), $this->key);
+    }
+
+    private function createCustomResponse(bool $withTokenType, bool $withBinding): BearerTokenResponse
+    {
+        return new class ($withTokenType, $withBinding) extends BearerTokenResponse {
+            public function __construct(private bool $withTokenType, private bool $withBinding)
+            {
+            }
+
+            public function generateHttpResponse(ResponseInterface $response): ResponseInterface
+            {
+                $response->getBody()->write(json_encode([
+                    'token_type' => $this->withTokenType ? $this->getTokenType() : 'Bearer',
+                    'access_token' => $this->accessToken->toString(),
+                    'refresh_token' => $this->encrypt(json_encode([
+                        'refresh_token_id' => 'a',
+                        ...($this->withBinding ? $this->getRefreshTokenBinding() : []),
+                    ], JSON_THROW_ON_ERROR)),
+                ], JSON_THROW_ON_ERROR));
+
+                return $response;
+            }
+        };
+    }
+
+    public function testCustomResponseCannotLoseTheBinding(): void
+    {
+        $parameters = ['grant_type' => 'password', 'username' => 'a', 'password' => 'b'];
+
+        foreach (
+            [
+                [false, true, '`token_type`'],
+                [true, false, 'getRefreshTokenBinding()'],
+                [true, true, null],
+            ] as [$withTokenType, $withBinding, $message]
+        ) {
+            $this->responseType = $this->createCustomResponse($withTokenType, $withBinding);
+            $server = $this->createServer($this->createProofValidator());
+
+            self::assertNotBound($this->requestToken($server, $parameters));
+
+            if ($message === null) {
+                $this->assertBound($this->requestToken($server, $parameters, $this->createProof()), $this->key);
+            } else {
+                self::assertLogicException($message, fn () => $this->requestToken($server, $parameters, $this->createProof()));
+            }
+        }
+    }
+
+    public function testResponseThatCannotBeReadIsNotRefused(): void
+    {
+        $body = $this->createMock(StreamInterface::class);
+        $body->method('isReadable')->willReturn(false);
+        $body->expects(self::never())->method('__toString');
+        $response = $this->createServer($this->createProofValidator())->respondToAccessTokenRequest(
+            $this->createTokenRequest(['grant_type' => 'password', 'username' => 'a', 'password' => 'b'], $this->createProof()),
+            new Response($body)
+        );
+
+        self::assertSame(200, $response->getStatusCode());
     }
 }

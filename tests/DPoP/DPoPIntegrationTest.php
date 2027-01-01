@@ -14,10 +14,14 @@ use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
 use League\OAuth2\Server\BearerChallenge;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\Traits\DPoPBoundTokenTrait;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
+use League\OAuth2\Server\Grant\GrantTypeInterface;
+use League\OAuth2\Server\Grant\ImplicitGrant;
+use League\OAuth2\Server\Grant\PushedAuthorizationRequestGrantInterface;
 use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
@@ -26,14 +30,18 @@ use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\ResourceServer;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponse;
+use League\OAuth2\Server\ResponseTypes\RedirectResponse;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\DPoPAccessTokenEntity;
+use LeagueTests\Stubs\DPoPClientEntity;
 use LeagueTests\Stubs\DPoPKey;
 use LeagueTests\Stubs\InMemoryAuthCodeRepository;
 use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LeagueTests\Stubs\JwtProfileAccessTokenEntity;
 use LeagueTests\Stubs\PushedAuthorizationRequestRepository;
 use LeagueTests\Stubs\ScopeEntity;
+use LeagueTests\Stubs\UserEntity;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -50,19 +58,27 @@ class DPoPIntegrationTest extends TestCase
 
     private DPoPKey $key;
 
+    private InMemoryDPoPProofRepository $proofRepository;
+
+    private PushedAuthorizationRequestRepository $requestRepository;
+
     protected function setUp(): void
     {
         $this->key = new DPoPKey();
+        $this->proofRepository = new InMemoryDPoPProofRepository();
+        $this->requestRepository = new PushedAuthorizationRequestRepository();
     }
 
-    private function createAuthorizationServer(): AuthorizationServer
-    {
-        $client = new ClientEntity();
+    private function createAuthorizationServer(
+        bool $required = false,
+        bool $authenticated = true,
+        ClientEntity $client = new ClientEntity()
+    ): AuthorizationServer {
         $client->setIdentifier('client');
         $client->setRedirectUri('https://client.example.com/cb');
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
         $clientRepository->method('getClientEntity')->willReturn($client);
-        $clientRepository->method('validateClient')->willReturn(true);
+        $clientRepository->method('validateClient')->willReturn($authenticated);
         $scopeRepository = $this->createMock(ScopeRepositoryInterface::class);
         $scopeRepository->method('getScopeEntityByIdentifier')->willReturn(new ScopeEntity());
 
@@ -78,8 +94,8 @@ class DPoPIntegrationTest extends TestCase
             $this->createMock(RefreshTokenRepositoryInterface::class),
             new DateInterval('PT10M')
         ));
-        $server->enablePushedAuthorizationRequests(new PushedAuthorizationRequestRepository());
-        $server->enableDPoP(new DPoPProofValidator(new InMemoryDPoPProofRepository(), 'https://auth.example.com'));
+        $server->enablePushedAuthorizationRequests($this->requestRepository);
+        $server->enableDPoP(new DPoPProofValidator($this->proofRepository, 'https://auth.example.com'), $required);
 
         return $server;
     }
@@ -141,6 +157,150 @@ class DPoPIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * @param array<string, mixed> $parameters
+     */
+    private function getPushError(AuthorizationServer $server, array $parameters, string $proof): string
+    {
+        $requests = $this->requestRepository->payloads;
+
+        try {
+            $this->push($server, $parameters, $proof);
+        } catch (OAuthServerException $exception) {
+            self::assertFalse($exception->hasRedirect());
+            self::assertSame($requests, $this->requestRepository->payloads);
+
+            return $exception->getErrorType();
+        }
+
+        self::fail('The request was accepted');
+    }
+
+    public function testPushedRequestUsesUpTheProofOnlyIfItIsValid(): void
+    {
+        $client = new ClientEntity();
+        $client->setConfidential();
+        $proof = $this->key->createProof('POST', self::PAR_URI);
+
+        $unauthenticated = $this->createAuthorizationServer(authenticated: false, client: $client);
+        self::assertSame('invalid_client', $this->getPushError($unauthenticated, ['client_secret' => 'a'], $proof));
+
+        $server = $this->createAuthorizationServer(client: $client);
+        $valid = ['client_secret' => 'a'];
+        self::assertSame('invalid_request', $this->getPushError($server, $valid + ['code_challenge' => 'a'], $proof));
+        self::assertSame('unsupported_response_type', $this->getPushError($server, $valid + ['response_type' => 'a'], $proof));
+        self::assertSame([], $this->proofRepository->proofs);
+
+        $this->push($server, $valid, $proof);
+        self::assertSame('invalid_dpop_proof', $this->getPushError($server, $valid, $proof));
+    }
+
+    /**
+     * It issues Bearer tokens, which is not what a client with a key expects.
+     */
+    public function testImplicitRequestWithKeyCannotBePushed(): void
+    {
+        $server = $this->createAuthorizationServer();
+        $server->enableGrantType(new ImplicitGrant(new DateInterval('PT1H')));
+        $parameters = ['response_type' => 'token'];
+
+        self::assertSame('invalid_request', $this->getPushError($server, $parameters, $this->key->createProof('POST', self::PAR_URI)));
+        self::assertSame([], $this->proofRepository->proofs);
+
+        try {
+            $this->push($server, $parameters + ['dpop_jkt' => $this->key->getThumbprint()], null);
+            self::fail('The request was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('This grant cannot issue DPoP-bound access tokens', $exception->getHint());
+            self::assertFalse($exception->hasRedirect());
+        }
+
+        self::assertNull($this->push($server, $parameters, null)->getDPoPKeyThumbprint());
+    }
+
+    /**
+     * @return GrantTypeInterface A grant that knows nothing about DPoP
+     */
+    private function createCustomGrant(ClientEntity $client): GrantTypeInterface
+    {
+        $client->setIdentifier('client');
+        $grant = $this->createMockForIntersectionOfInterfaces([
+            GrantTypeInterface::class,
+            PushedAuthorizationRequestGrantInterface::class,
+        ]);
+        $grant->method('getIdentifier')->willReturn('custom');
+        $grant->method('canRespondToAuthorizationRequest')->willReturnCallback(
+            static fn (ServerRequestInterface $request): bool => $request->getQueryParams()['response_type'] === 'custom'
+        );
+        $grant->method('authenticatePushedAuthorizationRequestClient')->willReturn($client);
+        $grant->method('validateAuthorizationRequest')->willReturnCallback(static function () use ($client): AuthorizationRequest {
+            $authorizationRequest = new AuthorizationRequest();
+            $authorizationRequest->setGrantTypeId('custom');
+            $authorizationRequest->setClient($client);
+            $authorizationRequest->setUser(new UserEntity());
+
+            return $authorizationRequest;
+        });
+        $grant->method('completeAuthorizationRequest')->willReturn(new RedirectResponse());
+
+        return $grant;
+    }
+
+    public function testPushedRequestForGrantWithoutSupport(): void
+    {
+        $custom = ['response_type' => 'custom'];
+
+        foreach (
+            [
+                // It loses the key, the client has to use DPoP, or everybody has to
+                [new ClientEntity(), false, $this->key->createProof('POST', self::PAR_URI)],
+                [new DPoPClientEntity(), false, null],
+                [new ClientEntity(), true, null],
+            ] as [$client, $required, $proof]
+        ) {
+            $server = $this->createAuthorizationServer($required, client: $client);
+            $server->enableGrantType($this->createCustomGrant($client));
+
+            try {
+                $this->push($server, $custom, $proof);
+                self::fail('The request was accepted');
+            } catch (LogicException) {
+                self::assertSame([], $this->requestRepository->payloads);
+                self::assertSame([], $this->proofRepository->proofs);
+            }
+        }
+
+        // The grant does not get in the way of requests that are not for it
+        $server = $this->createAuthorizationServer(true);
+        $server->enableGrantType($this->createCustomGrant(new ClientEntity()));
+        $this->push($server, [], null);
+        self::assertCount(1, $this->requestRepository->payloads);
+    }
+
+    /**
+     * The application can correct its mistake and complete the request again.
+     */
+    public function testRequestUriIsNotUsedUpWithoutSupport(): void
+    {
+        $server = $this->createAuthorizationServer();
+        $server->enableGrantType($this->createCustomGrant(new ClientEntity()));
+        $authorizationRequest = $this->push($server, ['response_type' => 'custom'], null);
+        $requests = $this->requestRepository->payloads;
+        $withKey = clone $authorizationRequest;
+        $withKey->setDPoPKeyThumbprint(str_repeat('a', 43));
+
+        foreach ([[false, $withKey], [true, $authorizationRequest]] as [$required, $unsupported]) {
+            $server->enableDPoP(new DPoPProofValidator($this->proofRepository, 'https://auth.example.com'), $required);
+
+            try {
+                $server->completeAuthorizationRequest($unsupported, new Response());
+                self::fail('The request was completed');
+            } catch (LogicException) {
+                self::assertSame($requests, $this->requestRepository->payloads);
+            }
+        }
+    }
+
     public function testMetadata(): void
     {
         $metadata = AuthorizationServerMetadata::fromAuthorizationServer($this->createAuthorizationServer(), 'https://auth.example.com')
@@ -185,18 +345,23 @@ class DPoPIntegrationTest extends TestCase
             $token = new DPoPAccessTokenEntity();
         }
 
+        $thumbprint = $this->key->getThumbprint();
+
+        if ($bound && $thumbprint !== '') {
+            $token->setDPoPKeyThumbprint($thumbprint);
+        }
+
+        return self::sign($token);
+    }
+
+    private static function sign(AccessTokenEntityInterface $token): string
+    {
         $client = new ClientEntity();
         $client->setIdentifier('client');
         $token->setClient($client);
         $token->setIdentifier('token');
         $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
         $token->setPrivateKey(new CryptKey('file://' . __DIR__ . '/../Stubs/private.key'));
-
-        $thumbprint = $this->key->getThumbprint();
-
-        if ($bound && $thumbprint !== '') {
-            $token->setDPoPKeyThumbprint($thumbprint);
-        }
 
         return $token->toString();
     }
@@ -257,6 +422,31 @@ class DPoPIntegrationTest extends TestCase
                 $this->getChallenge($server, new ServerRequest([], [], self::API_URI, 'GET'))
             );
         }
+    }
+
+    public function testJwtProfileTokenValidatorRejectsOtherConfirmationMethods(): void
+    {
+        $token = new JwtProfileAccessTokenEntity();
+        $token->extraClaims = ['cnf' => ['x5t#S256' => 'a']];
+        $token->setIssuer('https://auth.example.com');
+        $token->setDefaultAudience('https://api.example.com');
+        $request = $this->createRequest('Bearer', self::sign($token))->withAttribute('oauth_dpop_jkt', 'stale');
+        $validator = new JwtProfileTokenValidator(
+            $this->createMock(AccessTokenRepositoryInterface::class),
+            'file://' . __DIR__ . '/../Stubs/public.key',
+            'https://auth.example.com',
+            'https://api.example.com'
+        );
+
+        try {
+            $validator->validateAuthorization($request);
+            self::fail('The token was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('Access token is bound in a way that is not supported', $exception->getHint());
+        }
+
+        $validator->setOtherConfirmationMethods(['x5t#S256']);
+        self::assertArrayNotHasKey('oauth_dpop_jkt', $validator->validateAuthorization($request)->getAttributes());
     }
 
     public function testStepUpAndScopeChallenges(): void

@@ -225,10 +225,11 @@ class DPoPProofValidatorTest extends TestCase
             $request = self::createRequest(self::createProof(['iat' => $issuedAt]));
             $expiresAt = $this->createValidator()->validate($request)->expiresAt->getTimestamp();
 
-            self::assertGreaterThan($issuedAt + 300, $expiresAt);
+            // A minute for a proof that expires between check() and claim(), and for the clock of the storage
+            self::assertGreaterThanOrEqual($issuedAt + 300 + 60, $expiresAt);
 
             try {
-                $this->createValidator(now: $expiresAt)->check($request);
+                $this->createValidator(now: $expiresAt - 60)->check($request);
                 self::fail('The proof was accepted after it has been forgotten');
             } catch (OAuthServerException $exception) {
                 self::assertSame('The DPoP proof is too old', $exception->getHint());
@@ -388,6 +389,7 @@ class DPoPProofValidatorTest extends TestCase
             ['http://server.example.com:80/token', 'http://server.example.com/token'],
             ['https://server.example.com:8443/token', 'https://server.example.com:8443/token'],
             ['https://[::1]:8443/token', 'https://[::1]:8443/token'],
+            ['https://XN--bcher-KVA.example:443/a/../token', 'https://xn--bcher-kva.example/token'],
         ];
         $rejected = [
             ['http://server.example.com/token', 'https://server.example.com/token'],
@@ -406,6 +408,8 @@ class DPoPProofValidatorTest extends TestCase
             ['https://server.example.com/%zz', 'https://server.example.com/token'],
             ['https://server.example.com:99999/token', 'https://server.example.com/token'],
             ['https://xn--/token', 'https://server.example.com/token'],
+            ['https://xn--bcher-kva.example/token', 'https://xn--bchr-kva.example/token'],
+            ['https://host/token', 'https://xn--bcher-kva.example/token'],
             ['https://[::zz]/token', 'https://server.example.com/token'],
             ['//server.example.com/token', 'https://server.example.com/token'],
             ['/token', 'https://server.example.com/token'],
@@ -470,6 +474,24 @@ class DPoPProofValidatorTest extends TestCase
         );
 
         $this->assertRejected($this->createValidator('https://server.example.com'), $request, 'another URI');
+    }
+
+    public function testUserInfoOfTheRequestIsIgnored(): void
+    {
+        $this->createValidator()->validate(
+            self::createRequest(self::createProof(), 'https://user:password@server.example.com/token')
+        );
+
+        self::assertCount(1, $this->proofRepository->proofs);
+    }
+
+    public function testInternationalizedPublicBaseUri(): void
+    {
+        $this->createValidator('https://xn--bcher-kva.example')->validate(
+            self::createRequest(self::createProof(['htu' => 'https://xn--bcher-kva.example/token']))
+        );
+
+        self::assertCount(1, $this->proofRepository->proofs);
     }
 
     public function testRequestWithoutUsableUri(): void
