@@ -123,7 +123,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
     protected bool $revokeRefreshTokens = true;
 
-    protected ?ClockInterface $clock = null;
+    private ?ClockInterface $clock = null;
 
     /**
      * The next access token, and the client, user and scopes it was created for. See {@see issueNewAccessToken()}

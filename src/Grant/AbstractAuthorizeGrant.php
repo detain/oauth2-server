@@ -57,7 +57,7 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
 
     private bool $stepUpAuthenticationEnabled = false;
 
-    protected ?string $issuer = null;
+    private ?string $issuer = null;
 
     /**
      * The authorization request that is being completed, see {@see withAuthorizationRequest()}

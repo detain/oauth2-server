@@ -14,6 +14,7 @@ use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use League\OAuth2\Server\Entities\RefreshTokenEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AbstractGrant;
+use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
@@ -23,6 +24,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
 use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\FixedClock;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LogicException;
@@ -743,5 +745,29 @@ class AbstractGrantTest extends TestCase
         $this->expectException(OAuthServerException::class);
 
         $getClientEntityOrFailMethod->invoke($grantMock, 'foo', new ServerRequest());
+    }
+
+    public function testSubclassMayHavePropertiesOfTheSameName(): void
+    {
+        $grant = new class (
+            $this->createMock(AuthCodeRepositoryInterface::class),
+            $this->createMock(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M')
+        ) extends AuthCodeGrant {
+            public string $clock = 'own';
+
+            public string $issuer = 'own';
+
+            public function getTimestamp(): int
+            {
+                return $this->now()->getTimestamp();
+            }
+        };
+        $grant->setClock(new FixedClock(1000));
+        $grant->setIssuer('https://as.example.com');
+
+        self::assertSame(['own', 'own'], [$grant->clock, $grant->issuer]);
+        self::assertSame(1000, $grant->getTimestamp());
+        self::assertSame('https://as.example.com', $grant->getIssuer());
     }
 }
