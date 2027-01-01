@@ -156,6 +156,7 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
     protected function getClientCredentials(ServerRequestInterface $request): array
     {
         [$basicAuthUser, $basicAuthPassword] = $this->getBasicAuthCredentials($request);
+        $basicAuthPassword = trim($basicAuthPassword ?? '');
 
         $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
         $authorizationHeader = $request->getHeaderLine('Authorization');
@@ -201,7 +202,7 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
                 );
             }
 
-            $clientSecret = trim($basicAuthPassword);
+            $clientSecret = $basicAuthPassword;
         }
 
         return [$clientId, $clientSecret ?? ''];
