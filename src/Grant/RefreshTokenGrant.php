@@ -17,9 +17,9 @@ namespace League\OAuth2\Server\Grant;
 use DateInterval;
 use Exception;
 use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\RefreshTokenClaimRepositoryInterface;
-use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenEvent;
 use League\OAuth2\Server\RequestEvent;
@@ -135,9 +135,16 @@ class RefreshTokenGrant extends AbstractGrant
         if ($refreshToken !== null) {
             $this->getEmitter()->emit(new RequestRefreshTokenEvent(RequestEvent::REFRESH_TOKEN_ISSUED, $request, $refreshToken));
             $responseType->setRefreshToken($refreshToken);
-        } elseif (!$this->revokeRefreshTokens && $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface) {
-            // Without rotation the old token is still valid, and the client could go on refreshing with it
-            $this->refreshTokenRepository->revokeRefreshToken($oldRefreshToken['refresh_token_id']);
+        }
+
+        // Without rotation the old token is still valid, and the client can go on refreshing with it, unless the policy
+        // refuses it. It has the same scopes as the new one, so if that was issued, the policy allows the old one too.
+        if (
+            !$this->revokeRefreshTokens
+            && $refreshToken === null
+            && $this->isRefreshTokenAllowed($accessToken, $oldRefreshToken['scopes']) === false
+        ) {
+            $this->endSession($oldRefreshToken['refresh_token_id'], $accessToken);
         }
 
         return $responseType;
@@ -222,6 +229,28 @@ class RefreshTokenGrant extends AbstractGrant
             $refreshTokenData['client_id'],
             isset($refreshTokenData['user_id']) ? (string) $refreshTokenData['user_id'] : null
         ));
+    }
+
+    /**
+     * Revoke a refresh token that is not rotated, so that the access token that was just issued is the last one.
+     *
+     * Of several requests that use the refresh token at the same time, only one may get this last access token, if the
+     * repository can tell them apart. The others did nothing wrong without rotation, so this is not reported as reuse.
+     *
+     * @throws OAuthServerException
+     */
+    private function endSession(string $refreshTokenId, AccessTokenEntityInterface $accessToken): void
+    {
+        if (
+            $this->refreshTokenRepository instanceof RefreshTokenClaimRepositoryInterface
+            && $this->refreshTokenRepository->claimRefreshToken($refreshTokenId) === false
+        ) {
+            $this->accessTokenRepository->revokeAccessToken($accessToken->getIdentifier());
+
+            throw OAuthServerException::invalidRefreshToken('Token has been revoked');
+        }
+
+        $this->refreshTokenRepository->revokeRefreshToken($refreshTokenId);
     }
 
     /**

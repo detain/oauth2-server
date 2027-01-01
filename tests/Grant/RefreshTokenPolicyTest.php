@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LeagueTests\Grant;
 
+use ArrayObject;
 use DateInterval;
 use DateTimeImmutable;
 use Laminas\Diactoros\Response;
@@ -37,7 +38,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+use function array_column;
 use function array_map;
+use function array_slice;
+use function count;
 use function implode;
 use function in_array;
 use function json_decode;
@@ -167,7 +171,8 @@ class RefreshTokenPolicyTest extends TestCase
             self::assertSame('invalid_grant', $exception->getErrorType());
         }
 
-        self::assertCount(1, $repository->policyCalls);
+        // Without rotation, the policy also decides about the old token
+        self::assertCount($rotation ? 1 : 2, $repository->policyCalls);
     }
 
     #[DataProvider('rotationProvider')]
@@ -181,9 +186,104 @@ class RefreshTokenPolicyTest extends TestCase
 
         self::assertArrayHasKey('refresh_token', $response);
         self::assertSame($rotation ? ['old-refresh-token'] : [], $repository->revoked);
+        self::assertCount(1, $repository->policyCalls);
     }
 
-    public function testOldRefreshTokenIsRevokedIfThePolicyAllowsButNoneIsCreated(): void
+    /**
+     * RFC 6749, section 6: a request for fewer scopes is only about the access token.
+     */
+    public function testOldRefreshTokenStaysValidIfOnlyTheRequestHasTooFewScopes(): void
+    {
+        $repository = new RefreshTokenPolicyRepository(self::requireOfflineAccess(...));
+        $grant = $this->createGrant('refresh_token', $repository, ['read', 'offline_access']);
+        $grant->revokeRefreshTokens(false);
+
+        $response = $this->respond(
+            $grant,
+            $this->createRequest('refresh_token', ['read', 'offline_access'], ['scope' => 'read'])
+        );
+
+        self::assertArrayHasKey('refresh_token', $response);
+        self::assertSame([], $repository->revoked);
+        self::assertSame([['read', 'offline_access']], array_column($repository->policyCalls, 1));
+    }
+
+    public function testRefusedScopesEndTheSessionEvenIfTheRequestLeavesThemOut(): void
+    {
+        $repository = new RefreshTokenPolicyRepository(
+            static fn (array $scopeIdentifiers): bool => !in_array('admin', $scopeIdentifiers, true)
+        );
+        $grant = $this->createGrant('refresh_token', $repository, ['read', 'admin']);
+        $grant->revokeRefreshTokens(false);
+
+        $response = $this->respond(
+            $grant,
+            $this->createRequest('refresh_token', ['read', 'admin'], ['scope' => 'read'])
+        );
+
+        self::assertArrayNotHasKey('refresh_token', $response);
+        self::assertSame(['old-refresh-token'], $repository->revoked);
+    }
+
+    /**
+     * Two requests use the same refresh token without rotation, and the policy refuses it while both are running.
+     */
+    public function testOnlyOneRequestGetsTheLastAccessTokenIfTheTokenCanBeClaimed(): void
+    {
+        /** @var ArrayObject<int, AbstractGrant> $waiting */
+        $waiting = new ArrayObject();
+        /** @var ArrayObject<int, array<string, mixed>> $concurrentResponses */
+        $concurrentResponses = new ArrayObject();
+        $policy = function () use ($waiting, $concurrentResponses): bool {
+            // The second request runs while the first one is in here
+            foreach ($waiting->exchangeArray([]) as $concurrentGrant) {
+                $concurrentResponses[] = $this->respond(
+                    $concurrentGrant,
+                    $this->createRequest('refresh_token', ['read'])
+                );
+            }
+
+            return false;
+        };
+        $repository = new class ($policy) extends RefreshTokenPolicyRepository implements RefreshTokenClaimRepositoryInterface {
+            public function claimRefreshToken(string $tokenId): bool
+            {
+                if ($this->isRefreshTokenRevoked($tokenId)) {
+                    return false;
+                }
+
+                $this->revokeRefreshToken($tokenId);
+
+                return true;
+            }
+        };
+        $grant = $this->createGrant('refresh_token', $repository, ['read']);
+        $grant->revokeRefreshTokens(false);
+        $waiting[] = $grant;
+        $reuseReported = false;
+        $grant->getListenerRegistry()->subscribeTo(
+            RequestEvent::REFRESH_TOKEN_REUSED,
+            static function () use (&$reuseReported): void {
+                $reuseReported = true;
+            }
+        );
+
+        try {
+            $this->respond($grant, $this->createRequest('refresh_token', ['read']));
+            self::fail('Both requests got an access token');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_grant', $exception->getErrorType());
+        }
+
+        self::assertCount(1, $concurrentResponses);
+        self::assertArrayHasKey('access_token', $concurrentResponses[0] ?? []);
+        // The old access token twice, and the new one of the request that failed
+        self::assertSame(['old-access-token', 'old-access-token'], array_slice($this->revokedAccessTokens, 0, 2));
+        self::assertCount(3, $this->revokedAccessTokens);
+        self::assertFalse($reuseReported);
+    }
+
+    public function testOldRefreshTokenStaysValidIfThePolicyAllowsButNoneIsCreated(): void
     {
         $repository = new RefreshTokenPolicyRepository(static fn (): bool => true, false);
         $grant = $this->createGrant('refresh_token', $repository, ['read']);
@@ -192,7 +292,7 @@ class RefreshTokenPolicyTest extends TestCase
         $response = $this->respond($grant, $this->createRequest('refresh_token', ['read']));
 
         self::assertArrayNotHasKey('refresh_token', $response);
-        self::assertSame(['old-refresh-token'], $repository->revoked);
+        self::assertSame([], $repository->revoked);
     }
 
     public function testOldRefreshTokenStaysValidWithoutPolicyAndRotation(): void

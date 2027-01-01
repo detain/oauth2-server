@@ -17,7 +17,8 @@ namespace League\OAuth2\Server\Repositories;
  *
  * isRefreshTokenRevoked() and revokeRefreshToken() are separate calls, so two concurrent requests can both see an unused
  * token. If the refresh token repository also implements this interface, only the request that claims the token gets new
- * tokens. It is not used when rotation is turned off with revokeRefreshTokens(false).
+ * tokens. When rotation is turned off with revokeRefreshTokens(false), it is only used if the RefreshTokenPolicyInterface
+ * refuses the used token. Then only the request that claims it gets a last access token.
  *
  * @see https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
  */
@@ -31,8 +32,8 @@ interface RefreshTokenClaimRepositoryInterface
      *
      *     UPDATE refresh_tokens SET revoked = 1 WHERE id = ? AND revoked = 0
      *
-     * It is called right before the new tokens are issued, when the rest of the request has been validated. After a
-     * successful claim isRefreshTokenRevoked() must return true. revokeRefreshToken() is still called afterwards.
+     * With rotation it is called right before the new tokens are issued, when the rest of the request has been validated.
+     * After a successful claim isRefreshTokenRevoked() must return true. revokeRefreshToken() is still called afterwards.
      *
      * @return bool False if the token was already used, was revoked or doesn't exist
      */
