@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for access token entities that can be bound to a DPoP key, and `DPoPClientEntityInterface` for clients that must use DPoP
 - `invalid_dpop_proof` and `use_dpop_nonce` errors with `OAuthServerException::invalidDPoPProof()` and `OAuthServerException::useDPoPNonce()`
 - Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms
+- Optional `RefreshTokenPolicyInterface` for the refresh token repository, which decides per token whether a refresh token is issued (Issue #1005)
 
 ### Changed
 

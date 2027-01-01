@@ -34,6 +34,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
 use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
+use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use League\OAuth2\Server\RequestAccessTokenResourcesEvent;
@@ -812,6 +813,22 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
             return null;
         }
 
+        $scopeIdentifiers ??= array_map(
+            static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
+            $accessToken->getScopes()
+        );
+
+        if (
+            $this->refreshTokenRepository instanceof RefreshTokenPolicyInterface
+            && $this->refreshTokenRepository->shouldIssueRefreshToken(
+                $accessToken,
+                $scopeIdentifiers,
+                $this->getIdentifier()
+            ) === false
+        ) {
+            return null;
+        }
+
         $refreshToken = $this->refreshTokenRepository->getNewRefreshToken();
 
         if ($refreshToken === null) {
@@ -820,12 +837,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
         $refreshToken->setExpiryDateTime($this->now()->add($this->refreshTokenTTL));
         $refreshToken->setAccessToken($accessToken);
-        $refreshToken->setScopeIdentifiers(
-            $scopeIdentifiers ?? array_map(
-                static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(),
-                $accessToken->getScopes()
-            )
-        );
+        $refreshToken->setScopeIdentifiers($scopeIdentifiers);
 
         $maxGenerationAttempts = self::MAX_RANDOM_TOKEN_GENERATION_ATTEMPTS;
 
