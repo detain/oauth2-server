@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
 - Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 - `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
+- Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored. This also affects a Basic header that is meant for a proxy or web server in front of the token endpoint (Issue #889)
 
 ### Deprecated
 
@@ -92,6 +93,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
 - `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
 - `BearerTokenValidator` rejects a JWT without an audience, instead of raising a PHP warning and setting `oauth_client_id` to `null` (Related to issue #857)
+- Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and OpenSSL no longer asks for a pass phrase on the terminal if the one of an encrypted private key is wrong or missing. If the same file has a public key or certificate, that is used (Issue #740)
+- `BearerTokenValidator` rejects other JWTs that are signed with the same key, such as OpenID Connect ID tokens: those without a string as `jti`, which raised a `TypeError`, those without `scopes`, and those without an audience, which raised a PHP warning and set `oauth_client_id` to `null` (Related to issue #857)
 
 ## [9.5.0] - 2026-11-20
 

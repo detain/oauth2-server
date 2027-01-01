@@ -27,11 +27,12 @@ use SensitiveParameter;
 
 use function array_key_exists;
 use function base64_decode;
+use function count;
 use function explode;
-use function in_array;
 use function is_array;
 use function is_scalar;
 use function json_decode;
+use function preg_match;
 use function str_contains;
 use function stripos;
 use function substr;
@@ -144,12 +145,14 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
 
         $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
         $authorizationHeader = $request->getHeaderLine('Authorization');
-        $isBasic = stripos($authorizationHeader, 'Basic ') === 0;
+        // Also finds "Basic" without credentials, followed by a tab, or in a second header
+        $isBasic = preg_match('/(?:^|,)\s*Basic(?:\s|,|$)/i', $authorizationHeader) === 1;
+        $isUsable = trim((string) $basicAuthUser) !== '' && count($request->getHeader('Authorization')) === 1;
         $isOnlyAuthentication = $clientId === null && $authorizationHeader !== '';
 
         // A Basic header without a usable user name must not be ignored in favour of the request body: a proxy or an
         // access log may read another client from it. Another scheme only matters if nothing else names a client.
-        if (($isBasic || $isOnlyAuthentication) && trim((string) $basicAuthUser) === '') {
+        if (($isBasic || $isOnlyAuthentication) && !$isUsable) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
 
             throw OAuthServerException::invalidClient($request);
@@ -170,8 +173,14 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
                 );
             }
 
-            // Section 2.3.1 wants the user name form-encoded, but many clients do not encode it
-            if (in_array($clientId, [trim($basicAuthUser), trim(urldecode($basicAuthUser))], true) === false) {
+            // Section 2.3.1 wants the user name form-encoded, but many clients do not encode it. If the name as it was
+            // sent belongs to a client too, nobody can tell which of the two is meant.
+            $isSameClient = $clientId === trim($basicAuthUser) || (
+                $clientId === trim(urldecode($basicAuthUser))
+                && $this->clientRepository->getClientEntity(trim($basicAuthUser)) === null
+            );
+
+            if ($isSameClient === false) {
                 throw OAuthServerException::invalidRequest(
                     'client_id',
                     'The `client_id` parameter and the `Authorization` header name different clients'
