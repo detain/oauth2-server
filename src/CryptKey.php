@@ -28,6 +28,8 @@ use function openssl_pkey_get_details;
 use function openssl_pkey_get_private;
 use function openssl_pkey_get_public;
 use function sprintf;
+use function str_contains;
+use function strpbrk;
 use function trigger_error;
 
 class CryptKey implements CryptKeyInterface
@@ -42,6 +44,8 @@ class CryptKey implements CryptKeyInterface
     protected string $keyPath;
 
     public function __construct(
+        // May be the key itself, which must not end up in a stack trace
+        #[SensitiveParameter]
         string $keyPath,
         #[SensitiveParameter]
         protected ?string $passPhrase = null,
@@ -52,6 +56,9 @@ class CryptKey implements CryptKeyInterface
             $this->keyPath = '';
             // There's no file, so no need for permission check.
             $keyPermissionsCheck = false;
+        } elseif (str_contains($keyPath, '-----BEGIN') || strpbrk($keyPath, "\r\n") !== false) {
+            // This is a key that cannot be read. If it was used as a path, PHP could log it in a warning.
+            throw new LogicException('Invalid key supplied');
         } elseif (is_file($keyPath)) {
             if (str_starts_with($keyPath, self::FILE_PREFIX) === false) {
                 $keyPath = self::FILE_PREFIX . $keyPath;
@@ -78,18 +85,7 @@ class CryptKey implements CryptKeyInterface
         }
 
         if ($keyPermissionsCheck === true && PHP_OS_FAMILY !== 'Windows') {
-            // Verify the permissions of the key
-            $keyPathPerms = decoct(fileperms($this->keyPath) & 0777);
-            if (in_array($keyPathPerms, ['400', '440', '600', '640', '660'], true) === false) {
-                trigger_error(
-                    sprintf(
-                        'Key file "%s" permissions are not correct, recommend changing to 600 or 660 instead of %s',
-                        $this->keyPath,
-                        $keyPathPerms
-                    ),
-                    E_USER_NOTICE
-                );
-            }
+            $this->checkKeyPermissions();
         }
     }
 
@@ -112,6 +108,11 @@ class CryptKey implements CryptKeyInterface
     ): bool {
         $privateKey = openssl_pkey_get_private($contents, $passPhrase);
 
+        if ($privateKey === false && $this->containsPrivateKey($contents)) {
+            // OpenSSL would ask for the pass phrase on the terminal if it looked for a public key in here
+            return false;
+        }
+
         $key = $privateKey instanceof OpenSSLAsymmetricKey ? $privateKey : openssl_pkey_get_public($contents);
 
         if ($key === false) {
@@ -125,6 +126,42 @@ class CryptKey implements CryptKeyInterface
             [OPENSSL_KEYTYPE_RSA, OPENSSL_KEYTYPE_EC],
             true
         );
+    }
+
+    private function containsPrivateKey(
+        #[SensitiveParameter]
+        string $contents
+    ): bool {
+        return str_contains($contents, 'PRIVATE KEY-----');
+    }
+
+    /**
+     * Raise a notice if the permissions of the key file are too open.
+     */
+    private function checkKeyPermissions(): void
+    {
+        $permissions = fileperms($this->keyPath) & 0777;
+
+        if ($this->containsPrivateKey($this->keyContents)) {
+            $isCorrect = in_array($permissions, [0400, 0440, 0600, 0640, 0660], true);
+            $recommended = '600 or 660';
+        } else {
+            // Everybody may read a public key, but whoever can replace it can also forge access tokens
+            $isCorrect = ($permissions & 0002) === 0;
+            $recommended = '644';
+        }
+
+        if ($isCorrect === false) {
+            trigger_error(
+                sprintf(
+                    'Key file "%s" permissions are not correct, recommend changing to %s instead of %s',
+                    $this->keyPath,
+                    $recommended,
+                    decoct($permissions)
+                ),
+                E_USER_NOTICE
+            );
+        }
     }
 
     /**

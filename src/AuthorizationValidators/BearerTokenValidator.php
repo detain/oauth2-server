@@ -246,6 +246,13 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             throw OAuthServerException::accessDenied('The token is not an access token');
         }
 
+        // The first audience of a token in the default format is the client
+        $clientId = ((array) $claims->get('aud'))[0] ?? null;
+
+        if (!$isJwtProfile && (!is_string($clientId) || $clientId === '')) {
+            throw OAuthServerException::accessDenied('Access token has no audience');
+        }
+
         if ($this->accessTokenRepository->isAccessTokenRevoked($tokenId)) {
             throw OAuthServerException::accessDenied('Access token has been revoked');
         }

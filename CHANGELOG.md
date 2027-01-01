@@ -56,6 +56,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
 - `psr/http-factory` is now a direct dependency (Issue #942)
 - `AuthorizationServer`, `ResourceServer` and `TokenServer` now throw a `LogicException` in the constructor if JWTs can't be signed or verified with the key, for example because of an unsupported curve or an RSA key with less than 2048 bits. Before, the first request failed, after the access token was stored (Issue #1291)
+- A confidential client that sends no secret, and a request whose `Authorization` header names no client, now get `invalid_client` (HTTP 401, code 4) instead of `invalid_request` (HTTP 400, code 3), and the `client.authentication.failed` event is emitted (Issue #792)
+- Requests that authenticate the client with both HTTP Basic and a `client_secret` in the body, or that name different clients in the two places, are refused with `invalid_request`. An unusable Basic header is refused with `invalid_client` instead of being ignored (Issue #889)
+- Scopes with characters that RFC 6749 section 3.3 does not allow are refused with `invalid_scope` before the scope repository is asked. This includes the scopes of authorization codes and refresh tokens that were issued earlier (Issue #956)
+- `ImplicitGrant` throws a `LogicException` if its `$queryDelimiter` argument is not `#` (Issue #929)
+
+### Deprecated
+
+- The `$queryDelimiter` argument of `ImplicitGrant`, because `#` is the only allowed value (Issue #929)
 
 ### Fixed
 
@@ -73,6 +81,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - A scope that is repeated in a request is looked up only once
 - A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it
 - Require `lcobucci/jwt` 5.6.3, because older versions raise a `TypeError` for malformed tokens and for some malformed ECDSA signatures
+- Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and a wrong pass phrase no longer makes OpenSSL ask for one on the terminal (Issue #740)
+- `CryptKey` no longer raises a notice for public key files that everybody can read, only if everybody can write them (Issue #1118)
+- `BearerTokenValidator` rejects a JWT without an audience, instead of raising a PHP warning and setting `oauth_client_id` to `null` (Related to issue #857)
 
 ## [9.5.0] - 2026-11-20
 

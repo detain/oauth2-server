@@ -333,7 +333,9 @@ class AbstractTokenHandlerTest extends TestCase
         $handler->setAccessTokenRepository($accessTokenRepository);
 
         $request = (new ServerRequest())->withParsedBody([
-            'token' => $this->getJwtToken(static fn (Builder $builder) => $builder->identifiedBy('access1')->withClaim('scopes', [])),
+            'token' => $this->getJwtToken(
+                static fn (Builder $builder) => $builder->permittedFor('client1')->identifiedBy('access1')->withClaim('scopes', [])
+            ),
         ]);
 
         $this->expectExceptionObject(new RuntimeException('down'));

@@ -382,7 +382,7 @@ class PushedAuthorizationRequestTest extends TestCase
      */
     public static function invalidPushProvider(): iterable
     {
-        yield 'missing secret' => [['client_secret' => null], 'invalid_request'];
+        yield 'missing secret' => [['client_secret' => null], 'invalid_client', 401];
         yield 'wrong secret' => [['client_secret' => 'wrong'], 'invalid_client', 401];
         yield 'secret is an array' => [['client_secret' => ['secret']], 'invalid_request'];
         yield 'unknown client' => [['client_id' => 'nobody'], 'invalid_client', 401];

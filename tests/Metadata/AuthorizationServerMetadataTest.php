@@ -175,14 +175,6 @@ class AuthorizationServerMetadataTest extends TestCase
         ], $metadata->setAuthorizationEndpoint('https://as.example/authorize')->toArray());
     }
 
-    public function testImplicitGrantWithQueryDelimiter(): void
-    {
-        self::assertSame(
-            ['query'],
-            (new ImplicitGrant(new DateInterval('PT10M'), '?'))->getSupportedResponseModes()
-        );
-    }
-
     public function testFromAuthorizationServerWithCustomGrant(): void
     {
         $document = AuthorizationServerMetadata::fromAuthorizationServer(

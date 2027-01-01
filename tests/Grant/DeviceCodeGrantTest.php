@@ -214,7 +214,7 @@ class DeviceCodeGrantTest extends TestCase
         ]);
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(3);
+        $this->expectExceptionCode(4);
 
         $grant->respondToDeviceAuthorizationRequest($request);
     }
