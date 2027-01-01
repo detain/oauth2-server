@@ -21,6 +21,7 @@ use Lcobucci\JWT\Token\Builder;
 use Lcobucci\JWT\Token\RegisteredClaims;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use LogicException;
 use RuntimeException;
@@ -39,8 +40,7 @@ use function sprintf;
  * the default audience in AccessTokenRepositoryInterface::getNewToken().
  *
  * Resource servers must validate these tokens with JwtProfileTokenValidator.
- * BearerTokenValidator does not know this format: it accepts the signature, but
- * reports the audience as the client ID and does not see the scopes.
+ * BearerTokenValidator rejects them, because its "aud" claim is the client ID.
  */
 trait JwtProfileAccessTokenTrait
 {
@@ -92,15 +92,18 @@ trait JwtProfileAccessTokenTrait
     }
 
     /**
-     * Get the resource indicators of the resource servers this token is for.
-     *
-     * Override this method to derive the audience from the request.
+     * Get the resource indicators of the resource servers this token is for:
+     * the RFC 8707 resources if the entity implements
+     * ResourceRestrictedTokenInterface and the token is bound to any, and the
+     * default audience otherwise (RFC 9068, section 3).
      *
      * @return string[]
      */
     public function getAudience(): array
     {
-        return $this->defaultAudience;
+        $resources = $this instanceof ResourceRestrictedTokenInterface ? $this->getResources() : [];
+
+        return $resources === [] ? $this->defaultAudience : $resources;
     }
 
     /**

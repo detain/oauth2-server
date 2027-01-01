@@ -37,6 +37,7 @@ use function date_default_timezone_get;
 use function in_array;
 use function is_string;
 use function preg_replace;
+use function strtolower;
 use function trim;
 
 class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTokenValidatorInterface
@@ -199,6 +200,14 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
         }
 
         $token = $this->parseVerifiedToken($jwt);
+
+        // The audience of an RFC 9068 token is a resource server, which would be reported as the client here
+        $type = $token->headers()->get('typ');
+
+        if (is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)) {
+            throw OAuthServerException::accessDenied('Access token must be validated with JwtProfileTokenValidator');
+        }
+
         $claims = $token->claims();
 
         // Check if token has been revoked

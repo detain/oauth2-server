@@ -38,6 +38,11 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant
         $this->issuer = $issuer;
     }
 
+    public function getIssuer(): ?string
+    {
+        return $this->issuer;
+    }
+
     /**
      * @param array<array-key,mixed> $params
      */

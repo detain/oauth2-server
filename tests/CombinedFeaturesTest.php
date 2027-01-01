@@ -1,0 +1,385 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LeagueTests;
+
+use DateInterval;
+use Defuse\Crypto\Key;
+use Laminas\Diactoros\Response;
+use Laminas\Diactoros\ServerRequest;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
+use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
+use League\OAuth2\Server\BearerChallenge;
+use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AuthCodeGrant;
+use League\OAuth2\Server\Grant\ImplicitGrant;
+use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use League\OAuth2\Server\Metadata\AuthorizationServerMetadata;
+use League\OAuth2\Server\Metadata\ProtectedResourceMetadata;
+use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
+use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
+use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
+use League\OAuth2\Server\ResourceServer;
+use League\OAuth2\Server\TokenServer;
+use LeagueTests\Stubs\ClaimingAuthCodeRepository;
+use LeagueTests\Stubs\ClaimingRefreshTokenRepository;
+use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\ResourceRestrictedAccessTokenEntity;
+use LeagueTests\Stubs\ResourceRestrictedJwtProfileAccessTokenEntity;
+use LeagueTests\Stubs\ScopeEntity;
+use LeagueTests\Stubs\UserEntity;
+use LogicException;
+use PHPUnit\Framework\TestCase;
+
+use function base64_encode;
+use function hash;
+use function in_array;
+use function json_decode;
+use function parse_str;
+use function parse_url;
+use function rtrim;
+use function str_repeat;
+use function strtr;
+
+use const PHP_URL_QUERY;
+
+/**
+ * Uses the features for RFC 7009, 7662, 8414, 8707, 9068, 9207, 9700 and 9728 together.
+ */
+class CombinedFeaturesTest extends TestCase
+{
+    private const ISSUER = 'https://as.example.com';
+    private const API = 'https://api.example.com/mcp';
+    private const OTHER_API = 'https://other.example.com/mcp';
+    private const REDIRECT_URI = 'https://client.example.com/cb';
+
+    private Key $encryptionKey;
+
+    private ClaimingAuthCodeRepository $authCodes;
+
+    private ClaimingRefreshTokenRepository $refreshTokens;
+
+    private AccessTokenRepositoryInterface $accessTokens;
+
+    private ClientRepositoryInterface $clients;
+
+    private ScopeRepositoryInterface $scopes;
+
+    private bool $jwtProfile = true;
+
+    /**
+     * @var string[]
+     */
+    public array $revokedAccessTokens = [];
+
+    protected function setUp(): void
+    {
+        $this->encryptionKey = Key::createNewRandomKey();
+        $this->authCodes = new ClaimingAuthCodeRepository();
+        $this->refreshTokens = new ClaimingRefreshTokenRepository();
+
+        $client = new ClientEntity();
+        $client->setIdentifier('client');
+        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setConfidential();
+
+        $this->clients = $this->createMock(ClientRepositoryInterface::class);
+        $this->clients->method('getClientEntity')->willReturn($client);
+        $this->clients->method('validateClient')->willReturn(true);
+
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('read');
+        $this->scopes = $this->createMock(ScopeRepositoryInterface::class);
+        $this->scopes->method('getScopeEntityByIdentifier')->willReturn($scope);
+        $this->scopes->method('finalizeScopes')->willReturnArgument(0);
+
+        $this->accessTokens = $this->createMock(AccessTokenRepositoryInterface::class);
+        $this->accessTokens->method('getNewToken')->willReturnCallback($this->createAccessToken(...));
+        $this->accessTokens->method('revokeAccessToken')->willReturnCallback(function (string $id): void {
+            $this->revokedAccessTokens[] = $id;
+        });
+        $this->accessTokens->method('isAccessTokenRevoked')->willReturnCallback(
+            fn (string $id): bool => in_array($id, $this->revokedAccessTokens, true)
+        );
+    }
+
+    public function testFullFlow(): void
+    {
+        $server = $this->createServer();
+        $code = $this->authorize($server);
+        $tokens = $this->requestToken($server, $this->codeExchange($code) + ['resource' => self::API]);
+
+        // Only the requested resource server accepts the token
+        $request = (new ServerRequest())->withHeader('Authorization', 'Bearer ' . $tokens['access_token']);
+        $validated = $this->createResourceServer(self::API)->validateAuthenticatedRequest($request);
+        self::assertSame('client', $validated->getAttribute('oauth_client_id'));
+        self::assertSame(['read'], $validated->getAttribute('oauth_scopes'));
+        self::assertSame([self::API], $validated->getAttribute('oauth_audience'));
+
+        $exception = $this->catchException(
+            fn () => $this->createResourceServer(self::OTHER_API)->validateAuthenticatedRequest($request)
+        );
+        self::assertSame('invalid_token', $exception->getErrorType());
+        self::assertStringContainsString(
+            'resource_metadata="https://other.example.com/.well-known/oauth-protected-resource/mcp"',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+
+        // The refresh token still covers both resources
+        $refreshed = $this->requestToken($server, [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $tokens['refresh_token'],
+            'resource'      => self::OTHER_API,
+        ]);
+        $request = (new ServerRequest())->withHeader('Authorization', 'Bearer ' . $refreshed['access_token']);
+        $validated = $this->createResourceServer(self::OTHER_API)->validateAuthenticatedRequest($request);
+        self::assertSame([self::OTHER_API], $validated->getAttribute('oauth_audience'));
+    }
+
+    public function testRejectedResourceDoesNotUseUpCodeOrRefreshToken(): void
+    {
+        $server = $this->createServer();
+        $exchange = $this->codeExchange($this->authorize($server));
+        $unknown = ['resource' => 'https://unknown.example.com/'];
+
+        $exception = $this->catchException(fn () => $this->requestToken($server, $exchange + $unknown));
+        self::assertSame('invalid_target', $exception->getErrorType());
+        self::assertSame(0, $this->authCodes->claims);
+
+        $tokens = $this->requestToken($server, $exchange);
+        self::assertSame(1, $this->authCodes->claims);
+
+        $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token']];
+        $exception = $this->catchException(fn () => $this->requestToken($server, $refresh + $unknown));
+        self::assertSame('invalid_target', $exception->getErrorType());
+        self::assertSame(0, $this->refreshTokens->claims);
+
+        self::assertArrayHasKey('access_token', $this->requestToken($server, $refresh));
+        self::assertSame(1, $this->refreshTokens->claims);
+    }
+
+    public function testBearerTokenValidatorRejectsJwtProfileTokens(): void
+    {
+        $server = $this->createServer();
+        $tokens = $this->requestToken($server, $this->codeExchange($this->authorize($server)));
+
+        $validator = new BearerTokenValidator($this->accessTokens);
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/Stubs/public.key'));
+
+        $exception = $this->catchException(fn () => $validator->validateAuthorization(
+            (new ServerRequest())->withHeader('Authorization', 'Bearer ' . $tokens['access_token'])
+        ));
+
+        self::assertSame('Access token must be validated with JwtProfileTokenValidator', $exception->getHint());
+    }
+
+    public function testIntrospectAndRevokeJwtProfileTokens(): void
+    {
+        $this->assertIntrospectionAndRevocation();
+    }
+
+    public function testIntrospectAndRevokeDefaultTokens(): void
+    {
+        $this->jwtProfile = false;
+        $this->assertIntrospectionAndRevocation();
+    }
+
+    public function testMetadataFollowsTheGrants(): void
+    {
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer($this->createServer(), self::ISSUER)
+            ->setAuthorizationEndpoint(self::ISSUER . '/authorize')
+            ->setTokenEndpoint(self::ISSUER . '/token')
+            ->toArray();
+
+        self::assertTrue($metadata['authorization_response_iss_parameter_supported']);
+        self::assertSame(['S256'], $metadata['code_challenge_methods_supported']);
+    }
+
+    public function testMetadataDoesNotPromiseAnIssuerThatSomeGrantOmits(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType(new ImplicitGrant(new DateInterval('PT1H')));
+
+        $metadata = AuthorizationServerMetadata::fromAuthorizationServer($server, self::ISSUER)
+            ->setAuthorizationEndpoint(self::ISSUER . '/authorize')
+            ->setTokenEndpoint(self::ISSUER . '/token')
+            ->toArray();
+
+        self::assertArrayNotHasKey('authorization_response_iss_parameter_supported', $metadata);
+    }
+
+    public function testMetadataRejectsAnotherIssuerThanTheGrants(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('A grant sends an issuer');
+
+        AuthorizationServerMetadata::fromAuthorizationServer($this->createServer(), self::ISSUER . '/');
+    }
+
+    private function assertIntrospectionAndRevocation(): void
+    {
+        $server = $this->createServer();
+        $tokens = $this->requestToken(
+            $server,
+            $this->codeExchange($this->authorize($server)) + ['resource' => self::API]
+        );
+
+        $tokenServer = new TokenServer(
+            $this->clients,
+            $this->accessTokens,
+            $this->refreshTokens,
+            'file://' . __DIR__ . '/Stubs/public.key',
+            $this->encryptionKey
+        );
+        $request = $this->tokenRequest(['token' => $tokens['access_token']]);
+
+        $introspect = static fn (): array => (array) json_decode(
+            (string) $tokenServer->respondToTokenIntrospectionRequest($request, new Response())->getBody(),
+            true
+        );
+
+        $response = $introspect();
+        self::assertTrue($response['active']);
+        self::assertSame('client', $response['client_id']);
+        self::assertSame('read', $response['scope']);
+        // A resource server can tell that the token is not meant for another one
+        self::assertSame([self::API], $response['aud']);
+
+        $tokenServer->respondToTokenRevocationRequest($request, new Response());
+
+        self::assertSame([$response['jti']], $this->revokedAccessTokens);
+        self::assertSame(['active' => false], $introspect());
+    }
+
+    private function createServer(): AuthorizationServer
+    {
+        $server = new AuthorizationServer(
+            $this->clients,
+            $this->accessTokens,
+            $this->scopes,
+            'file://' . __DIR__ . '/Stubs/private.key',
+            $this->encryptionKey
+        );
+
+        $grant = new AuthCodeGrant($this->authCodes, $this->refreshTokens, new DateInterval('PT10M'));
+        $grant->setIssuer(self::ISSUER);
+        $grant->requireCodeChallengeForAllClients();
+        $grant->disablePlainCodeChallengeMethod();
+        $server->enableGrantType($grant);
+        $server->enableGrantType(new RefreshTokenGrant($this->refreshTokens));
+
+        return $server;
+    }
+
+    private function createResourceServer(string $resource): ResourceServer
+    {
+        $publicKey = 'file://' . __DIR__ . '/Stubs/public.key';
+        $server = new ResourceServer(
+            $this->accessTokens,
+            $publicKey,
+            new JwtProfileTokenValidator($this->accessTokens, $publicKey, self::ISSUER, $resource)
+        );
+        $server->setBearerChallenge(
+            new BearerChallenge(resourceMetadataUrl: ProtectedResourceMetadata::getWellKnownUrl($resource))
+        );
+
+        return $server;
+    }
+
+    private function createAccessToken(ClientEntityInterface $client): AccessTokenEntityInterface
+    {
+        if ($this->jwtProfile) {
+            $accessToken = new ResourceRestrictedJwtProfileAccessTokenEntity();
+            $accessToken->setIssuer(self::ISSUER);
+            $accessToken->setDefaultAudience('https://default.example.com/');
+        } else {
+            $accessToken = new ResourceRestrictedAccessTokenEntity();
+        }
+
+        $accessToken->setClient($client);
+        $accessToken->setUserIdentifier('user');
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('read');
+        $accessToken->addScope($scope);
+
+        return $accessToken;
+    }
+
+    private function authorize(AuthorizationServer $server): string
+    {
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', self::codeVerifier(), true)), '+/', '-_'), '=');
+        $authRequest = $server->validateAuthorizationRequest((new ServerRequest())->withQueryParams([
+            'response_type'         => 'code',
+            'client_id'             => 'client',
+            'redirect_uri'          => self::REDIRECT_URI,
+            'scope'                 => 'read',
+            'code_challenge'        => $challenge,
+            'code_challenge_method' => 'S256',
+            'resource'              => [self::API, self::OTHER_API],
+        ]));
+        $authRequest->setUser(new UserEntity());
+        $authRequest->setAuthorizationApproved(true);
+
+        $location = $server->completeAuthorizationRequest($authRequest, new Response())->getHeaderLine('Location');
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+
+        self::assertSame(self::ISSUER, $query['iss'] ?? null);
+        self::assertIsString($query['code'] ?? null);
+
+        return $query['code'];
+    }
+
+    private static function codeVerifier(): string
+    {
+        return str_repeat('verifier', 8);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function codeExchange(string $code): array
+    {
+        return [
+            'grant_type'    => 'authorization_code',
+            'redirect_uri'  => self::REDIRECT_URI,
+            'code'          => $code,
+            'code_verifier' => self::codeVerifier(),
+        ];
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    private function tokenRequest(array $body): ServerRequest
+    {
+        return (new ServerRequest())->withParsedBody($body + ['client_id' => 'client', 'client_secret' => 'secret']);
+    }
+
+    /**
+     * @param array<string, string> $body
+     *
+     * @return array<string, string>
+     */
+    private function requestToken(AuthorizationServer $server, array $body): array
+    {
+        $response = $server->respondToAccessTokenRequest($this->tokenRequest($body), new Response());
+
+        return (array) json_decode((string) $response->getBody(), true);
+    }
+
+    private function catchException(callable $callback): OAuthServerException
+    {
+        try {
+            $callback();
+        } catch (OAuthServerException $exception) {
+            return $exception;
+        }
+
+        self::fail('The request was accepted');
+    }
+}

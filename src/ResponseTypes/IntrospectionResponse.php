@@ -117,9 +117,19 @@ class IntrospectionResponse implements IntrospectionResponseTypeInterface
             $audience = array_values($audience);
         }
 
+        $clientId = $tokenData['client_id'] ?? (is_array($audience) ? $audience[0] ?? null : $audience);
+
+        // AccessTokenTrait puts the client in "aud" and the RFC 8707 resources in "resource". The resources are
+        // the intended audience, and a resource server has to know that a token is meant for another one.
+        $resources = (array) ($tokenData['resource'] ?? []);
+
+        if ($resources !== []) {
+            $audience = array_values($resources);
+        }
+
         return $this->filterParams([
             'scope' => $tokenData['scope'] ?? implode(' ', $tokenData['scopes'] ?? []),
-            'client_id' => $tokenData['client_id'] ?? (is_array($audience) ? $audience[0] ?? null : $audience),
+            'client_id' => $clientId,
             'username' => $tokenData['username'] ?? null,
             'token_type' => 'Bearer',
             'exp' => $this->getTimestamp($tokenData['exp'] ?? null),

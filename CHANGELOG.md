@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server
 - Token revocation (RFC 7009) and token introspection (RFC 7662) through the new `TokenServer` class
 - `BearerTokenValidatorInterface`, implemented by `BearerTokenValidator`, to validate an access token without a request header
+- RFC 9068 access tokens use the requested RFC 8707 resources as their audience, and introspection reports those resources as `aud`
+- `AuthorizationServerMetadata::fromAuthorizationServer()` announces the `iss` response parameter when every authorization endpoint grant has an issuer
 
 ### Changed
 
@@ -44,7 +46,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
 - Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 - An authorization code that has a code challenge but no code challenge method is now rejected with `invalid_grant` instead of skipping the code verifier check
-- A refresh token request with an encrypted payload that is not a refresh token, such as an authorization code, is now rejected with `invalid_grant` instead of causing PHP warnings and errors
+- `BearerTokenValidator` rejects RFC 9068 access tokens, whose audience it would report as the client. Use `JwtProfileTokenValidator` for them
 
 ## [9.5.0] - 2026-11-20
 

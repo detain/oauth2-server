@@ -18,6 +18,7 @@ use InvalidArgumentException;
 use JsonException;
 use JsonSerializable;
 use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\DeviceCodeGrant;
 use League\OAuth2\Server\Grant\PasswordGrant;
@@ -25,12 +26,14 @@ use League\OAuth2\Server\Grant\RefreshTokenGrant;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 
+use function array_diff;
 use function array_filter;
 use function array_intersect;
 use function array_unique;
 use function array_values;
 use function in_array;
 use function is_array;
+use function is_string;
 use function json_encode;
 use function parse_url;
 use function preg_match;
@@ -117,11 +120,14 @@ final class AuthorizationServerMetadata implements JsonSerializable
      *   enabled grants that implement AuthorizationEndpointMetadataInterface;
      * - token_endpoint_auth_methods_supported: client_secret_basic and client_secret_post, which the grants in
      *   this library accept, plus "none" if a grant is enabled that accepts public clients. Call
-     *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that.
+     *   setTokenEndpointAuthMethodsSupported() if your clients, or your custom grants, differ from that;
+     * - authorization_response_iss_parameter_supported, if setIssuer() was called on every enabled grant that
+     *   uses the authorization endpoint (RFC 9207).
      *
      * The endpoint URLs are not known to the library and have to be set afterwards.
      *
-     * @throws LogicException If no grant is enabled or the issuer is invalid
+     * @throws LogicException If no grant is enabled, the issuer is invalid, or a grant sends another issuer in its
+     *                        authorization responses, which clients have to reject
      */
     public static function fromAuthorizationServer(AuthorizationServer $server, string $issuer): self
     {
@@ -130,6 +136,7 @@ final class AuthorizationServerMetadata implements JsonSerializable
         $responseModes = [];
         $codeChallengeMethods = [];
         $acceptsPublicClients = false;
+        $issuers = [];
 
         foreach ($server->getEnabledGrantTypes() as $grant) {
             $grantTypes[] = $grant->getIdentifier();
@@ -143,11 +150,19 @@ final class AuthorizationServerMetadata implements JsonSerializable
                 ];
             }
 
+            if ($grant instanceof AbstractAuthorizeGrant || $grant instanceof AuthorizationEndpointMetadataInterface) {
+                $issuers[] = $grant instanceof AbstractAuthorizeGrant ? $grant->getIssuer() : null;
+            }
+
             $acceptsPublicClients = $acceptsPublicClients
                 || $grant instanceof AuthCodeGrant
                 || $grant instanceof DeviceCodeGrant
                 || $grant instanceof PasswordGrant
                 || $grant instanceof RefreshTokenGrant;
+        }
+
+        if (array_diff(array_filter($issuers, is_string(...)), [$issuer]) !== []) {
+            throw new LogicException('A grant sends an issuer in its authorization responses that differs from the metadata');
         }
 
         $metadata = (new self($issuer))
@@ -157,6 +172,10 @@ final class AuthorizationServerMetadata implements JsonSerializable
 
         if ($responseModes !== []) {
             $metadata->setResponseModesSupported($responseModes);
+        }
+
+        if ($issuers !== [] && !in_array(null, $issuers, true)) {
+            $metadata->setAuthorizationResponseIssParameterSupported();
         }
 
         // The implicit grant does not use the token endpoint
