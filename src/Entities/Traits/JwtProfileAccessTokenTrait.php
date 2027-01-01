@@ -31,6 +31,7 @@ use League\OAuth2\Server\JwtKey;
 use LogicException;
 use SensitiveParameter;
 
+use function array_diff;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -50,6 +51,11 @@ use function sprintf;
  *
  * Resource servers must validate these tokens with JwtProfileTokenValidator.
  * BearerTokenValidator rejects them, because it does not check the audience.
+ *
+ * If the entity implements ResourceRestrictedTokenInterface too, the resources
+ * that the client asks for become the audience. Without a listener for
+ * RequestAccessTokenResourcesEvent that checks them, every client can get a
+ * token for any resource server that trusts the issuer.
  */
 trait JwtProfileAccessTokenTrait
 {
@@ -88,6 +94,11 @@ trait JwtProfileAccessTokenTrait
     /**
      * Set the resource indicator(s) used as the "aud" claim when the request
      * did not ask for a specific resource (RFC 9068, section 3).
+     *
+     * This does not limit the client if the entity implements
+     * ResourceRestrictedTokenInterface, because the resources it asks for
+     * replace the default audience. A listener for
+     * RequestAccessTokenResourcesEvent has to check them.
      */
     public function setDefaultAudience(string ...$audience): void
     {
@@ -110,7 +121,11 @@ trait JwtProfileAccessTokenTrait
      * default audience otherwise (RFC 9068, section 3).
      *
      * Override this method to derive the audience from the client and the
-     * scopes. The request is not known here.
+     * scopes. The request is not known here. If the token has resources, the
+     * override must not return anything but these: the client, the user or the
+     * subject token of a token exchange restricted the token to them, and the
+     * audience is the only place for that in this format. Otherwise issuing the
+     * token fails with a LogicException.
      *
      * @return string[]
      */
@@ -285,6 +300,15 @@ trait JwtProfileAccessTokenTrait
         // Never fall back to the client ID: it does not identify a resource server
         if ($audience === []) {
             throw new LogicException('An audience must be set to issue an RFC 9068 access token');
+        }
+
+        $resources = $this instanceof ResourceRestrictedTokenInterface ? $this->getResources() : [];
+
+        if ($resources !== [] && array_diff($audience, $resources) !== []) {
+            throw new LogicException(
+                'The audience of an access token with RFC 8707 resources cannot contain anything else. An override of'
+                . ' getAudience() must respect getResources()'
+            );
         }
 
         return array_values(array_unique($audience));

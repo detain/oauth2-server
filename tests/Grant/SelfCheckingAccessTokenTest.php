@@ -174,6 +174,32 @@ class SelfCheckingAccessTokenTest extends TestCase
         self::assertContains('store refresh token', $this->changes);
     }
 
+    public function testAudienceBeyondTheResourcesDoesNotUseUpTheRefreshToken(): void
+    {
+        $entity = new class () extends ResourceRestrictedJwtProfileAccessTokenEntity {
+            /**
+             * @return string[]
+             */
+            public function getAudience(): array
+            {
+                return ['https://a.example.com/', 'https://payments.example.com/'];
+            }
+        };
+        $server = $this->createServer(static fn () => null, $entity::class);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('must respect getResources()');
+
+        try {
+            $this->requestToken($server, [
+                'grant_type' => 'refresh_token',
+                'refresh_token' => $this->createRefreshToken(['https://a.example.com/']),
+            ]);
+        } finally {
+            self::assertSame([], $this->changes);
+        }
+    }
+
     private function createAuthCode(): string
     {
         return $this->crypt->doEncrypt(json_encode([
@@ -218,10 +244,13 @@ class SelfCheckingAccessTokenTest extends TestCase
     }
 
     /**
-     * @param Closure(JwtProfileAccessTokenEntity): mixed $configure
+     * @param Closure(JwtProfileAccessTokenEntity): mixed                 $configure
+     * @param class-string<ResourceRestrictedJwtProfileAccessTokenEntity> $entityClass
      */
-    private function createServer(Closure $configure): AuthorizationServer
-    {
+    private function createServer(
+        Closure $configure,
+        string $entityClass = ResourceRestrictedJwtProfileAccessTokenEntity::class
+    ): AuthorizationServer {
         $client = new ClientEntity();
         $client->setIdentifier('foo');
         $client->setConfidential();
@@ -232,9 +261,9 @@ class SelfCheckingAccessTokenTest extends TestCase
 
         $accessTokens = self::createStub(AccessTokenRepositoryInterface::class);
         $accessTokens->method('getNewToken')->willReturnCallback(
-            function (ClientEntity $client, array $scopes) use ($configure): AccessTokenEntityInterface {
+            function (ClientEntity $client, array $scopes) use ($configure, $entityClass): AccessTokenEntityInterface {
                 $this->created[] = array_map(static fn (ScopeEntity $scope): string => $scope->getIdentifier(), $scopes);
-                $accessToken = new ResourceRestrictedJwtProfileAccessTokenEntity();
+                $accessToken = new $entityClass();
                 $accessToken->setClient($client);
                 $accessToken->setIssuer('https://as.example.com/');
                 $accessToken->setDefaultAudience('https://api.example.com/');

@@ -17,9 +17,11 @@ use League\OAuth2\Server\ResourceServer;
 use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\JwtProfileAccessTokenEntity;
+use LeagueTests\Stubs\ResourceRestrictedJwtProfileAccessTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -125,6 +127,68 @@ class JwtProfileAccessTokenTraitTest extends TestCase
         [, $claims] = $this->decode($this->configure($token)->toString());
 
         self::assertSame('https://requested.example', $claims['aud']);
+    }
+
+    /**
+     * @param string[]               $audience
+     * @param list<non-empty-string> $resources
+     */
+    #[TestWith([['https://a.example', 'https://payments.example'], ['https://a.example']])]
+    #[TestWith([['https://payments.example'], ['https://a.example', 'https://b.example']])]
+    #[TestWith([['https://a.example/'], ['https://a.example']])]
+    public function testOverriddenAudienceCannotExceedTheResources(array $audience, array $resources): void
+    {
+        $token = $this->createTokenWithAudience($audience, $resources);
+
+        foreach ([$token->assertCanBeIssued(...), $token->toString(...)] as $issue) {
+            try {
+                $issue();
+                self::fail('The token was issued');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('must respect getResources()', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testOverriddenAudienceWithinTheResources(): void
+    {
+        $audience = ['https://a.example', 'https://b.example'];
+
+        // Any audience if there is no restriction, and a part of the resources is fine too
+        foreach ([[], $audience, [...$audience, 'https://c.example']] as $resources) {
+            $token = $this->createTokenWithAudience($audience, $resources);
+            $token->assertCanBeIssued();
+            [, $claims] = $this->decode($token->toString());
+
+            self::assertSame($audience, $claims['aud']);
+        }
+    }
+
+    /**
+     * @param string[]               $audience
+     * @param list<non-empty-string> $resources
+     */
+    private function createTokenWithAudience(array $audience, array $resources): JwtProfileAccessTokenEntity
+    {
+        $token = new class ($audience) extends ResourceRestrictedJwtProfileAccessTokenEntity {
+            /**
+             * @param string[] $audience
+             */
+            public function __construct(private array $audience)
+            {
+            }
+
+            /**
+             * @return string[]
+             */
+            public function getAudience(): array
+            {
+                return $this->audience;
+            }
+        };
+        $token->setResources($resources);
+
+        return $this->configure($token);
     }
 
     public function testKeyIdIsOptional(): void

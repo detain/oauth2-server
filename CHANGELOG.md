@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator::setResourceIdentifiers()` to reject access tokens that are not bound to the resource server
 - Token revocation (RFC 7009) and token introspection (RFC 7662) through the new `TokenServer` class
 - `BearerTokenValidatorInterface`, implemented by `BearerTokenValidator`, to validate an access token without a request header
-- RFC 9068 access tokens use the requested RFC 8707 resources as their audience, and introspection reports those resources as `aud`
+- RFC 9068 access tokens use the requested RFC 8707 resources as their audience, and introspection reports those resources as `aud`. An override of `JwtProfileAccessTokenTrait::getAudience()` that returns anything else for such a token is refused with a `LogicException`
 - `AuthorizationServerMetadata::fromAuthorizationServer()` announces the `iss` response parameter when every authorization endpoint grant has an issuer
 - Support for RFC 9470 step up authentication. `AuthCodeGrant::enableStepUpAuthentication()` (also available on the implicit grant) makes the authorization server honour `acr_values` and `max_age`, and answer with the `unmet_authentication_requirements` error if the authentication reported by the application does not meet them
 - Access tokens whose entity implements `AuthenticationContextAwareInterface` carry the `acr` and `auth_time` claims, which stay the same when the token is refreshed
