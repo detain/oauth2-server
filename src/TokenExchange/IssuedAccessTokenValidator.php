@@ -70,8 +70,8 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
      * @param DateInterval|null        $leeway    The tolerated difference between the clocks of several servers, for
      *                                            tokens that are not valid yet. Expired tokens are never accepted
      * @param string|null              $issuer    The only accepted value of the `iss` claim. Tokens without the claim are
-     *                                            then rejected too, and AccessTokenTrait does not set it. By default the
-     *                                            claim is not checked
+     *                                            then rejected too. JwtProfileAccessTokenTrait sets it, AccessTokenTrait
+     *                                            does not. By default the claim is not checked
      */
     public function __construct(
         private AccessTokenRepositoryInterface $accessTokenRepository,
