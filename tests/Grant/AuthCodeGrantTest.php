@@ -2931,6 +2931,9 @@ class AuthCodeGrantTest extends TestCase
             new DateInterval('PT10M')
         );
         $grant->setClientRepository($clientRepositoryMock);
+        $accessTokenRepositoryMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepositoryMock->method('getNewToken')->willReturn(new ResourceRestrictedAccessTokenEntity());
+        $grant->setAccessTokenRepository($accessTokenRepositoryMock);
         $grant->setScopeRepository($scopeRepositoryMock);
         $grant->setDefaultScope(self::DEFAULT_SCOPE);
 
@@ -3000,6 +3003,9 @@ class AuthCodeGrantTest extends TestCase
             new DateInterval('PT10M')
         );
         $grant->setClientRepository($clientRepositoryMock);
+        $accessTokenRepositoryMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepositoryMock->method('getNewToken')->willReturn(new ResourceRestrictedAccessTokenEntity());
+        $grant->setAccessTokenRepository($accessTokenRepositoryMock);
         $grant->setScopeRepository($scopeRepositoryMock);
         $grant->setDefaultScope(self::DEFAULT_SCOPE);
 
@@ -3069,6 +3075,9 @@ class AuthCodeGrantTest extends TestCase
             }
         };
         $grant->setClientRepository($clientRepositoryMock);
+        $accessTokenRepositoryMock = $this->getMockBuilder(AccessTokenRepositoryInterface::class)->getMock();
+        $accessTokenRepositoryMock->method('getNewToken')->willReturn(new ResourceRestrictedAccessTokenEntity());
+        $grant->setAccessTokenRepository($accessTokenRepositoryMock);
         $grant->setScopeRepository($scopeRepositoryMock);
         $grant->setDefaultScope(self::DEFAULT_SCOPE);
 
