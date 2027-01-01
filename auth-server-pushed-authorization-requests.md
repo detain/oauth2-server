@@ -48,9 +48,9 @@ class PushedAuthorizationRequestRepository implements PushedAuthorizationRequest
 }
 ~~~
 
-* `getPushedAuthorizationRequest()` must not use up the request. It is called each time the authorization page is loaded.
-* `claimPushedAuthorizationRequest()` has to be a single atomic statement that returns `true` for one caller only. Don't check the expiry there.
-* Delete rows after `keep_until`. The library does not do that.
+* `getPushedAuthorizationRequest()` must not use up the request. It is called each time the authorization page is loaded, and once more before the request is claimed.
+* `claimPushedAuthorizationRequest()` has to be a single atomic statement that returns `true` for one caller only. Don't check the expiry there, the library has done that.
+* Delete rows after `keep_until`. The library refuses them from then on, but it does not delete them.
 
 ## Setup
 
@@ -78,7 +78,7 @@ $app->post('/par', function (ServerRequestInterface $request, ResponseInterface 
 });
 ~~~
 
-The client sends the parameters of the authorization request in the body of a POST request, and authenticates as it does at the [token endpoint](/authorization-server/client-authentication/). Public clients only send their `client_id`. The response has the status 201:
+The client sends the parameters of the authorization request in the body of a POST request, and authenticates as it does at the [token endpoint](/authorization-server/client-authentication/). Public clients only send their `client_id`. `validateClient()` of your client repository is called with the grant type `authorization_code` or `implicit`. The response has the status 201:
 
 ~~~ json
 {
@@ -94,8 +94,8 @@ Publish the endpoint in the [server metadata](/authorization-server/metadata/) w
 ## How long a request URI can be used
 
 * **Until it expires, the authorization page can be loaded any number of times.** Users reload pages, and link scanners open them in advance.
-* **It is used up by `completeAuthorizationRequest()`**, whether the user approved or denied. Of two browser tabs, only one gets a code. The other one gets an `invalid_request_uri` error.
-* The expiry is only checked by `validateAuthorizationRequest()`. A user who opened the page in time has up to one hour more to log in and decide, as long as you keep the `AuthorizationRequest` object in the session. If you call `validateAuthorizationRequest()` again after the login, the lifetime has to cover the login.
+* **It is used up by `completeAuthorizationRequest()`**, whether the user approved or denied. Of two browser tabs, only one gets a code. The other one gets an `invalid_request_uri` error. A missing user, a missing [authentication context](/authorization-server/step-up-authentication/) or a grant that is not enabled is noticed before that, with a `LogicException`. If something else fails afterwards, the client has to push a new request.
+* `validateAuthorizationRequest()` refuses an expired request URI. A user who opened the page in time has one hour more to log in and decide, as long as you keep the `AuthorizationRequest` object in the session. After that, `completeAuthorizationRequest()` refuses it with `invalid_request_uri` too. If you call `validateAuthorizationRequest()` again after the login, the lifetime has to cover the login.
 
 ## Other parameters
 
@@ -111,7 +111,7 @@ Without a `request_uri` the method returns the request unchanged.
 
 `$server->requirePushedAuthorizationRequests()` refuses every authorization request that was not pushed, with `invalid_request`. The server metadata announces it.
 
-To require it from some clients only, implement `League\OAuth2\Server\Entities\PushedAuthorizationRequestClientInterface` on the client entity and return `true` from `requiresPushedAuthorizationRequests()`. Such a client is refused even if the server does not accept pushed requests at all.
+To require it from some clients only, implement `League\OAuth2\Server\Entities\PushedAuthorizationRequestClientInterface` on the client entity and return `true` from `requiresPushedAuthorizationRequests()`. Such a client is refused even if the server does not accept pushed requests at all. A custom grant that does not set the client on its authorization request has to check this itself.
 
 ## What can go wrong
 
@@ -119,6 +119,6 @@ To require it from some clients only, implement `League\OAuth2\Server\Entities\P
 * Errors of the push endpoint are always JSON, never a redirect. An unregistered redirect URI gives `invalid_request`.
 * Redirect URIs have to be registered as usual. Request objects (the `request` parameter) are not supported.
 * A request can have 32 KiB and 200 parameters. Larger ones get the status 413, and methods other than POST get 405.
-* Anyone who knows the identifier of a public client can store requests. [Limit the rate](/security-hardening/#rate-limiting) of the endpoint.
-* A parameter that is repeated, such as `resource`, is read from the raw body. If the body is not seekable or has no `application/x-www-form-urlencoded` content type, only the last value is known.
+* Anyone who knows the identifier of a public client can store requests of up to 64 KiB each. [Limit the rate](/security-hardening/#rate-limiting) of the endpoint.
+* Only `resource` may be repeated. Any other repeated parameter is refused with `invalid_request`. This needs the raw body: if it is not seekable or has no `application/x-www-form-urlencoded` content type, only the last value is known.
 * A custom `AuthorizationRequestInterface` implementation has to implement `PushedAuthorizationRequestAwareInterface`. A custom grant that does not extend `AbstractAuthorizeGrant` has to implement `PushedAuthorizationRequestGrantInterface`.

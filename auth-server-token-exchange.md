@@ -47,7 +47,7 @@ class TokenExchangePolicy implements TokenExchangePolicyInterface
 }
 ~~~
 
-Write a policy as a list of what is allowed, and return `null` at the end. At least check **who** exchanges the token (`getClient()`), **whose** token it is (`getSubjectToken()`), and **where** the new token can be used (`getResources()` and `getAudiences()`). A policy that approves everything lets every client turn any token into one for any API.
+Write a policy as a list of what is allowed, and return `null` at the end. At least check **who** exchanges the token (`getClient()`), **whose** token it is (`getSubjectToken()`), and **where** the new token can be used (`getResources()` and `getAudiences()`). A policy that approves everything lets every client turn any token into one for any API. The new token can be exchanged again, so also think about chains.
 
 `null` results in an `invalid_request` error. To send another one, throw an `OAuthServerException`, for example `OAuthServerException::invalidTarget()`.
 
@@ -73,7 +73,7 @@ class AccessTokenEntity implements AccessTokenEntityInterface, DelegatedTokenInt
 }
 ~~~
 
-`DelegatedTokenInterface` is needed for delegation, and `ResourceRestrictedTokenInterface` for tokens that are restricted to [resources](/authorization-server/resource-indicators/). Both also work with [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
+`DelegatedTokenInterface` is needed for delegation, and `ResourceRestrictedTokenInterface` for tokens that are restricted to [resources](/authorization-server/resource-indicators/). If subject tokens have a `may_act` claim, also add `MayActTokenInterface` and `MayActTokenTrait`: the new token keeps the claim, and the request fails without them. All of them work with [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
 
 ### The grant
 
@@ -134,6 +134,8 @@ Without further calls, the new token gets nothing that the subject token does no
 
 * **A subject token without any resource restriction can be exchanged for any `resource`.** So always check `getResources()` in the policy.
 * `withScopeLimit()` and `withMaxLifetime()` restrict the new token further.
+* **With `withLifetimeBeyondSubjectToken()`, a client can keep its access forever** by exchanging each new token again. Only use it if the policy does not accept the new token as a subject token.
+* If the user of the subject token has the same identifier as the client that makes the request, it is refused with `invalid_request`.
 * Think twice before you call `withClientAsSubject()`. The identifier of the other client becomes the **user** of the new token. If a user has the same identifier, the token gives access to that account.
 * A token that is bound to a [DPoP](/authorization-server/dpop/) key can be exchanged if the request has a proof made with that key. The new token is then bound to the key too. `withSenderConstrainedTokensAccepted()` skips this, so that somebody with a stolen token gets one that works without the key.
 
@@ -148,6 +150,29 @@ The resource server has the `act` claim as an array in the request attribute `oa
 
 By default the actor is the client that makes the request. If another party acts, the client can send its token as `actor_token`. Accept a type of token for this with `enableActorTokenType()`, and check `getActorToken()` in the policy. If the subject token has a `may_act` claim, the actor has to match it.
 
+To issue tokens with that claim, extend the grant that issues the subject tokens, and call `setMayAct()` in `prepareAccessToken()`:
+
+~~~ php
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
+use League\OAuth2\Server\Grant\AuthCodeGrant;
+
+class MayActAuthCodeGrant extends AuthCodeGrant
+{
+    protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
+    {
+        parent::prepareAccessToken($accessToken);
+
+        // Only this client may act for the user
+        if ($accessToken instanceof MayActTokenInterface) {
+            $accessToken->setMayAct(['client_id' => 'orders-api']);
+        }
+    }
+}
+~~~
+
+Don't do it in `getNewToken()` of the repository. That is also called for the exchange itself, which fails if the new token has a claim that the subject token does not have.
+
 ## Tokens of other issuers
 
 To accept other tokens, such as ID tokens or JWTs of a partner, implement `League\OAuth2\Server\TokenExchange\TokenValidatorInterface` and enable it for its token type. `validateToken()` has to check everything about the token: signature, issuer, validity period, revocation, its type, **and that it names your authorization server as the audience**. Otherwise somebody can use a token that a user gave to another application.
@@ -156,7 +181,9 @@ The subject of the returned `ValidatedToken` has to be a user identifier of your
 
 ## Logging and revocation
 
-The grant emits [`access_token.issued`](/authorization-server/events/) with a `League\OAuth2\Server\TokenExchange\TokenExchangedEvent`. Its `getTokenExchangeRequest()` has the client, the subject token and the actor token. Use it for an audit log, or to record which tokens belong together. The library does not revoke the new token when the subject token is revoked.
+The grant emits [`access_token.issued`](/authorization-server/events/) with a `League\OAuth2\Server\TokenExchange\TokenExchangedEvent`. Its `getTokenExchangeRequest()` has the client, the subject token and the actor token. Use it for an audit log.
+
+**The library does not revoke the new token when the subject token is revoked.** If you need that, store the identifier of the subject token, `getTokenExchangeRequest()->getSubjectToken()->getIdentifier()`, with the new token. When you revoke a token, also revoke those that came from it, and those that came from them.
 
 ## What can go wrong
 
@@ -164,5 +191,7 @@ The grant emits [`access_token.issued`](/authorization-server/events/) with a `L
 * If the entity lacks an interface that the approval needs, the client gets a `server_error` without details. The previous exception says what is missing.
 * `BearerTokenValidator` only checks the resources of a token if you call [`setResourceIdentifiers()`](/resource-server/securing-your-api/#accept-only-tokens-for-this-api). Without that, a token for the stock API works everywhere.
 * If you use a [listener for resources](/authorization-server/resource-indicators/), it is also called here, after the policy.
-* A custom response type has to implement `IssuedTokenTypeAwareInterface`.
+* A custom response type has to implement `IssuedTokenTypeAwareInterface`. A subclass of `BearerTokenResponse` that builds its own response has to add `$this->issuedTokenType` as `issued_token_type`.
+* If you extend the grant and override `issueAccessToken()` without calling the parent method, call `prepareAccessToken()` before you store the token. It sets the lifetime, the actor and the resources. Otherwise the client gets an error, but the token is stored without these limits.
+* Requests with a body of more than 256 KiB get the status 413.
 * Only access tokens can be requested. Any other `requested_token_type` is refused.

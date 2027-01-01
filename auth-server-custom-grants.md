@@ -69,7 +69,13 @@ class ExternalLoginGrant extends AbstractGrant
             $this->getRequestedResources($request)
         );
 
-        $accessToken = $this->issueResourceRestrictedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources);
+        // Find out whether the token can be issued. The second check has to be the last one, it uses up the DPoP proof
+        $newToken = $this->createCheckedAccessToken($accessTokenTTL, $client, $userId, $scopes, $resources);
+        $this->assertTokenCanBeIssued($client, $scopes, $userId);
+
+        // If the grant uses something up, such as a code of its own, do it here
+
+        $accessToken = $this->issueNewAccessToken($newToken, $accessTokenTTL, $client, $userId, $scopes, $resources);
         $this->getEmitter()->emit(new RequestAccessTokenEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $request, $accessToken));
 
         $responseType->setAccessToken($accessToken);
@@ -103,9 +109,10 @@ An external token has to be verified too. The verifier in the example has to:
 * **Identifier.** Use an absolute URI of your own, such as `urn:example:oauth:grant-type:external-login`. RFC 6749 section 4.5 requires that for additional grants.
 * **Which clients may use it.** If your client entity has a `supportsGrantType(string $grantType): bool` method, `validateClient()` refuses other clients with `unauthorized_client`. Without that method, every client can use the new grant.
 * **Public clients.** `validateClient()` lets them pass with only a `client_id`. Check `$client->isConfidential()` if that is not enough.
-* **Order.** Validate everything before you use up a code or revoke a token. Call `$this->assertTokenCanBeIssued($client, $scopes, $userId)` right before that, so that a problem with [DPoP](/authorization-server/dpop/) is found in time.
+* **Order.** Validate everything before you use up a code or revoke a token, as in the example. `createCheckedAccessToken()` finds out whether the token can be issued at all. `assertTokenCanBeIssued()` comes after it, because it uses up the [DPoP](/authorization-server/dpop/#custom-grants-and-responses) proof.
 * **Scopes.** Both calls are needed. `validateScopes()` checks the syntax and that the scopes exist, `finalizeScopes()` is where your scope repository decides whether this client and user may have them.
-* **Resources.** If you call `issueAccessToken()` and leave the resources out, the `resource` parameter is ignored and the client gets a token that works everywhere.
+* **Resources.** If you call `issueAccessToken()` and leave the resources out, the `resource` parameter is ignored and the client gets a token that works everywhere. If the grant issues refresh tokens, also call `setGrantedResources($responseType, $resources)`, or the restriction is lost on refresh.
+* **State.** Every token request runs on a copy of the grant, so that requests in one process can't mix. What you store in a property during a request is gone afterwards.
 * **Refresh tokens.** Call `setRefreshTokenRepository()` in the constructor, and then `issueRefreshToken($accessToken)`. It returns `null` if the client may not have one. Otherwise emit `RequestRefreshTokenEvent` with the name `RequestEvent::REFRESH_TOKEN_ISSUED`, and call `$responseType->setRefreshToken()`.
 * **Authorization endpoint.** Extend `AbstractAuthorizeGrant` if the grant needs it, and implement [`AuthorizationEndpointMetadataInterface`](/authorization-server/metadata/#what-is-derived-from-the-server).
 

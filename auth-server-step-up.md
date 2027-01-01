@@ -101,6 +101,7 @@ $authRequest->setAuthenticationContext($context);
 After that, set the user and the approval and call `completeAuthorizationRequest()` as usual.
 
 * **Report what really happened.** `authTime` is when the user last entered credentials, not when a session was resumed or consent was given.
+* **Always report both `acr` and `authTime`** if you know them, whatever the client asked for. A resource server can't check a value that is missing.
 * Call `setAuthenticationContext()` for every request, also if the client has no requirements. Then all tokens have the values, and a resource server does not have to ask for a login that just took place.
 * A refreshed access token keeps the original values. Refreshing does not make a login look newer.
 
@@ -124,7 +125,8 @@ Tell clients that the server supports the parameters with `setAcrValuesSupported
 
 * The age is measured from when the authorization request arrived, so the time that the user needs for the login does not count. `max_age=0` asks for a login after this request. If you validate the request again after the login instead of keeping `$authRequest` in the session, the measurement starts again and `max_age=0` can never be met.
 * If the client has requirements and the request is approved without `setAuthenticationContext()`, a `LogicException` is thrown. The same happens if you call it without `enableStepUpAuthentication()`, or if the access token entity does not implement `AuthenticationContextAwareInterface`.
+* Don't set the context in `getNewToken()` of the repository. If the token has another one than the request, a `LogicException` is thrown.
 * An `authTime` more than 60 seconds in the future causes a `LogicException` too.
 * The parameters pass through the browser, where they can be removed. The token then truthfully says how the user logged in, and the resource server rejects it. The check in the resource server is the one that counts.
 * Tokens of the device code, password and client credentials grants have neither value. Only the authorization code and implicit grants support this.
-* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getAuthenticationClaims()`. Otherwise the values are lost on refresh.
+* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getRefreshTokenAuthenticationContext()`. Otherwise the values are lost on refresh.
