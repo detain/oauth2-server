@@ -17,6 +17,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\MayActTokenInterface;
@@ -210,12 +211,21 @@ class TokenExchangeGrant extends AbstractGrant
                 $this->resolveResourceRestriction($exchange, $approval)
             ),
         ];
-        $this->restrictions = $restrictions;
 
         // RFC 9470: the user has not authenticated again. Other issuers have their own meaning of these claims.
         $authenticationContext = $exchange->getSubjectTokenType() === TokenType::ACCESS_TOKEN
             ? AuthenticationContext::fromClaims($subjectToken->getClaims())
             : null;
+
+        // Without support for it the claims were added by the application itself, and are not copied like all others
+        if (
+            $authenticationContext !== null
+            && !$this->accessTokenRepository->getNewToken($client, $scopes, $userIdentifier) instanceof AuthenticationContextAwareInterface
+        ) {
+            $authenticationContext = null;
+        }
+
+        $this->restrictions = $restrictions;
 
         try {
             $accessToken = $this->issueWithAuthenticationContext(

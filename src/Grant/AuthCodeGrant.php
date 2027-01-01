@@ -176,7 +176,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         );
         $this->setGrantedResources($responseType, $authorizedResources === [] ? $resources : $authorizedResources);
 
-        $authenticationContext = AuthenticationContext::fromClaims((array) $authCodePayload);
+        $authenticationContext = AuthenticationContext::fromPayload((array) $authCodePayload);
 
         if ($authenticationContext !== null) {
             $this->assertAuthenticationContextSupport($client, $scopes, $authCodePayload->user_id);
@@ -585,7 +585,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
                 'code_challenge'        => $authorizationRequest->getCodeChallenge(),
                 'code_challenge_method' => $authorizationRequest->getCodeChallengeMethod(),
                 'resources'             => $resources,
-                ...$authenticationContext?->toClaims() ?? [],
+                ...$authenticationContext?->toPayload() ?? [],
             ];
 
             if (

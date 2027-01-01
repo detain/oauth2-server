@@ -96,7 +96,7 @@ class RefreshTokenGrant extends AbstractGrant
         $this->setGrantedResources($responseType, $grantedResources === [] ? $resources : $grantedResources);
 
         // The user has not authenticated again, so the values of the original authentication remain (RFC 9470, section 6.1)
-        $authenticationContext = AuthenticationContext::fromClaims($oldRefreshToken);
+        $authenticationContext = AuthenticationContext::fromPayload($oldRefreshToken);
 
         if ($authenticationContext !== null) {
             $this->assertAuthenticationContextSupport($client, $scopes, $userId);

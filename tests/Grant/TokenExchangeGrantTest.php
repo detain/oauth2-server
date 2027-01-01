@@ -1170,6 +1170,17 @@ class TokenExchangeGrantTest extends TestCase
         self::assertArrayNotHasKey('oauth_actor', $request->getAttributes());
     }
 
+    public function testAuthenticationClaimsOfTheApplicationAreNotCopied(): void
+    {
+        // The entity does not support an authentication context, so nobody has checked these values
+        $claims = self::getClaims($this->exchange($this->createGrant(), [
+            'subject_token' => JwtFactory::create(['acr' => 'mfa', 'auth_time' => 1000]),
+        ]));
+
+        self::assertArrayNotHasKey('acr', $claims);
+        self::assertArrayNotHasKey('auth_time', $claims);
+    }
+
     public function testOtherGrantTypesAreIgnored(): void
     {
         self::assertTrue($this->createGrant()->canRespondToAccessTokenRequest(self::createRequest()));
