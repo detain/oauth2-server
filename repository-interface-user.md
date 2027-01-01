@@ -14,4 +14,11 @@ You can use the grant type to determine if the user is permitted to use the gran
 
 You can use the client entity to determine to if the user is permitted to use the client.
 
-If the client's credentials are validated you should return an instance of `\League\OAuth2\Server\Entities\UserEntityInterface`
+If the user's credentials are validated you should return an instance of `\League\OAuth2\Server\Entities\UserEntityInterface`, otherwise return `null`.
+
+`\League\OAuth2\Server\Entities\Traits\EntityTrait` has the methods for the entity. Set its identifier, or you get an error:
+
+~~~ php
+$user = new UserEntity(); // implements UserEntityInterface, uses EntityTrait
+$user->setIdentifier($userId); // a string
+~~~

@@ -30,6 +30,8 @@ public function validateClient(string $clientIdentifier, ?string $clientSecret, 
 }
 ~~~
 
+Don't use `$grantType` to restrict the grants of a client. This method is only called for clients with a secret. Add [`supportsGrantType()`](/entity-interface-client/#supportsgranttypestring-granttype-bool) to the client entity instead.
+
 A client has to use exactly one method:
 
 * No secret, or an empty one, from a confidential client is refused with `invalid_client` (HTTP 401). `validateClient()` is not called then.

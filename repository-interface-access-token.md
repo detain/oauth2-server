@@ -34,7 +34,7 @@ To add your own claims to the default access tokens, see [Custom claims](/resour
 
 ## persistNewAccessToken() : void
 
-When a new access token is created this method will be called. You don't have to do anything here but for auditing you probably want to.
+When a new access token is created this method will be called. Store the token if you want to be able to revoke it, for example when its refresh token is used, at logout or when a code was [used twice](/security-hardening/#reuse-events). If you don't, an access token is valid until it expires.
 
 The access token entity passed in has a number of methods you can call which contain data worth saving to a database:
 
@@ -44,14 +44,14 @@ The access token entity passed in has a number of methods you can call which con
 * `getScopes() : ScopeEntityInterface[]` an array of scope entities
 * `getClient()->getIdentifier() : string` the identifier of the client who requested the access token.
 
-JWT access tokens contain an expiry date and so will be rejected automatically when used. You can safely clean up expired access tokens from your database.
+JWT access tokens contain an expiry date and so will be rejected automatically when used. You can clean up expired access tokens from your database. If your resource server has a [tolerance for clock differences](/authorization-server/jwt-access-tokens/#validating-the-tokens), it accepts them a little longer, so wait for that time before you delete them.
 
 ## revokeAccessToken() : void
 
-This method is called when a refresh token is used to reissue an access token. The original access token is revoked a new access token is issued.
+This method is called when a refresh token is used to reissue an access token. The original access token is revoked and a new access token is issued.
 
 It is also called by the [revocation endpoint](/authorization-server/token-revocation-and-introspection/), possibly for a token that is already revoked. That must not cause an error.
 
 ## isAccessTokenRevoked() : boolean
 
-This method is called when an access token is validated by the resource server middleware. Return `true` if the access token has been manually revoked before it expired. If the token is still valid return `false`.
+This method is called when an access token is validated by the resource server middleware. Return `true` if the access token has been revoked before it expired. If the token is still valid return `false`. If you store all access tokens, also return `true` for one that is not in your table.

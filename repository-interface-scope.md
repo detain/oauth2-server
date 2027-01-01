@@ -12,7 +12,10 @@ This method is called to validate a scope.
 
 In the unreleased version of this fork, scopes with characters that [RFC 6749](https://tools.ietf.org/html/rfc6749#section-3.3) does not allow are refused before this method is called. Allowed are printable ASCII characters except for the space, `"` and `\`.
 
-If the scope is valid you should return an instance of `\League\OAuth2\Server\Entities\Interfaces\ScopeEntityInterface`
+If the scope is valid you should return an instance of `\League\OAuth2\Server\Entities\ScopeEntityInterface`. Return `null` for an unknown scope, and the client gets an `invalid_scope` error. You can use the following traits to help you implement the required methods from that interface:
+
+* `\League\OAuth2\Server\Entities\Traits\EntityTrait`
+* `\League\OAuth2\Server\Entities\Traits\ScopeTrait`
 
 ## finalizeScopes() : ScopeEntityInterface[]
 

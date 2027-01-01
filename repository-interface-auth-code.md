@@ -16,9 +16,9 @@ This method should return an implementation of `\League\OAuth2\Server\Entities\A
 
 ## persistNewAuthCode() : void
 
-When a new auth code is created this method will be called. You don't have to do anything here but for auditing you probably want to.
+When a new auth code is created this method will be called. **Store the code.** Otherwise the library can't find out that it was used, and it can be used again until it expires.
 
-The auth code entity passed in has a number of methods you can call which contain data worth saving to a database:
+The identifier and the expiry date are enough for that. The auth code entity passed in has these methods:
 
 * `getIdentifier() : string` this is randomly generated unique identifier (of 80+ characters in length) for the auth code.
 * `getExpiryDateTime() :  \DateTimeImmutable` the expiry date and time of the auth code.
@@ -30,15 +30,15 @@ The auth codes contain an expiry date and so will be rejected automatically if u
 
 ## revokeAuthCode() : void
 
-This method is called when an authorization code is exchanged for an access token. You can also use it in your own business logic.
+This method is called when an authorization code is exchanged for an access token. Mark the code as used. You can also use it in your own business logic.
 
 If you implement `claimAuthCode()`, this method is still called after the tokens have been issued.
 
 ## isAuthCodeRevoked() : boolean
 
-This method is called before an authorization code is exchanged for an access token by the authorization server. Return `true` if the auth code has been manually revoked before it expired. If the auth code is still valid return `false`. The client, the redirect URI and the code verifier have been checked when this method is called.
+This method is called before an authorization code is exchanged for an access token by the authorization server. Return `true` if the auth code has been used or revoked, **and also if it is not in your table**. If the auth code is still valid return `false`. The client, the redirect URI and the code verifier have been checked when this method is called.
 
-Return `true` for a code that has been used too. Use this method for a lookup only, and use `claimAuthCode()` to mark a code as used.
+Use this method for a lookup only, and use `claimAuthCode()` to mark a code as used.
 
 ## claimAuthCode() : boolean (optional)
 
