@@ -16,6 +16,8 @@ This method should return an implementation of `\League\OAuth2\Server\Entities\A
 
 The library does not set the client, the scopes and the user identifier on the entity. Do that here, with the arguments of this method.
 
+Don't store the token here but in `persistNewAccessToken()`. In the unreleased version of this fork, this method is also called to check whether the entity supports [resource indicators](/authorization-server/resource-indicators/), and that token is never used.
+
 The unreleased version of this fork has two optional additions:
 
 * `League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait` can replace `AccessTokenTrait` to issue standard [JWT profile access tokens](/authorization-server/jwt-access-tokens/)

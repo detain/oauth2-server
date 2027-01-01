@@ -43,6 +43,8 @@ If the access token is valid the following attributes will be set on the ServerR
 * `oauth_user_id` - the user identifier represented by the access token
 * `oauth_scopes` - an array of string scope identifiers
 
+Access tokens from the client credentials grant have no user. `oauth_user_id` is then equal to `oauth_client_id`, so [client and user identifiers must never overlap](/security-hardening/#client-and-user-identifiers).
+
 If the authorization is invalid an instance of `OAuthServerException` will be thrown: `accessDenied`, or `invalidToken` in the cases described below.
 
 The scopes are not checked. Compare `oauth_scopes` with what the operation needs in your own code.
@@ -50,6 +52,10 @@ The scopes are not checked. Compare `oauth_scopes` with what the operation needs
 The middleware is a callable that takes a request, a response and `$next`. It is not PSR-15 middleware. In a PSR-15 application, call `$server->validateAuthenticatedRequest($request)` from your own middleware. It returns the request with the attributes.
 
 _The following sections describe the unreleased version of this fork._
+
+## Other JWTs
+
+The validator rejects JWTs without a `jti` or `scopes` claim, such as ID tokens that were signed with the same key. The default access tokens always have both, even without any scope. If you create access tokens in another way, make sure that yours do too.
 
 ## Accept only tokens for this API
 
@@ -67,6 +73,8 @@ $server = new \League\OAuth2\Server\ResourceServer(
 ~~~
 
 Tokens that are bound to another resource, or to none at all, are then rejected. Identifiers are compared as exact strings.
+
+The same applies to `validateBearerToken()` of the validator, which checks a token that does not come from a request header. It also refuses JWT profile access tokens if resource identifiers are set.
 
 If the token is bound to any resources, they are available as the `oauth_resource_indicators` request attribute.
 

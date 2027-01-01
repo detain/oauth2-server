@@ -22,7 +22,7 @@ In the Model Context Protocol (MCP), a protected MCP server is a resource server
 | Tokens that are bound to the MCP server with `resource` | [Resource indicators](/authorization-server/resource-indicators/) with [JWT profile access tokens](/authorization-server/jwt-access-tokens/) |
 | New refresh tokens on every use for public clients | On by default, see also [atomic single use](/security-hardening/#atomic-single-use) |
 
-MCP clients always send the `resource` parameter. Your access token entity therefore has to implement `ResourceRestrictedTokenInterface`, or every token request fails.
+MCP clients always send the `resource` parameter. Your access token entity therefore has to implement `ResourceRestrictedTokenInterface`, or every authorization request fails.
 
 ## Authorization server
 
@@ -92,6 +92,8 @@ $resourceServer->setBearerChallenge(new BearerChallenge(
 Call `validateAuthenticatedRequest()` for every HTTP request to the MCP endpoint. If a tool needs a scope that the token does not have, respond with `$resourceServer->insufficientScope(['files:write'])`.
 
 Never pass the received token on to another API.
+
+If the MCP server asks the [introspection endpoint](/authorization-server/token-revocation-and-introspection/) about tokens, register it as a confidential client with its URL as the client identifier. It may then introspect the tokens that are bound to it.
 
 ## What this library does not provide
 

@@ -23,12 +23,14 @@ $tokenServer = new \League\OAuth2\Server\TokenServer(
     $accessTokenRepository, // instance of AccessTokenRepositoryInterface
     $refreshTokenRepository, // instance of RefreshTokenRepositoryInterface
     'file://path/to/public.key',
-    $encryptionKey // the encryption key of the authorization server
+    $encryptionKey // the same Defuse\Crypto\Key object as for the authorization server
 );
 
 // Optional: use the same event listeners as the authorization server
 $tokenServer->setEmitter($server->getEmitter());
 ~~~
+
+Use a `Key` object and not a string as the [encryption key](/security-hardening/#encryption-key), because both endpoints try to decrypt whatever they are sent.
 
 Clients authenticate as they do for the token endpoint. Your client repository's `validateClient()` is called with `null` as the grant type.
 
@@ -58,8 +60,11 @@ The client sends a POST request with the `token` and its credentials. `token_typ
 
 * Clients can only revoke their own tokens.
 * Revoking a refresh token also revokes the access token that was issued with it. Revoking an access token does not revoke the refresh token.
-* The response is an empty 200, also if the token is unknown, expired, already revoked or belongs to another client.
+* The response is an empty 200, also if the token is unknown, already revoked or belongs to another client.
+* The validity period of an access token is ignored, so an expired token is revoked too. A resource server may have a clock that differs or tolerate some clock skew, and would still accept a token that looks expired here.
 * `revokeRefreshToken()` and `revokeAccessToken()` of your repositories can be called for a token that is already revoked. They must not fail then.
+
+If you publish [server metadata](/authorization-server/metadata/#other-endpoints), announce how clients can authenticate here.
 
 ## Introspection
 
@@ -104,9 +109,11 @@ The response for an active access token looks like this:
 
 ### Who may introspect a token
 
-The caller has to be a confidential client. By default it only sees the tokens that were issued to it, and access tokens that name it in `aud`. Every other token is reported as `{"active": false}`.
+The caller has to be a confidential client. By default it only sees the tokens that were issued to it, and access tokens that are meant for it. Those have its client identifier in `aud`, or as one of their [resources](/authorization-server/resource-indicators/). Every other token is reported as `{"active": false}`.
 
-**This means that a resource server gets `{"active": false}` for the tokens of your clients until you allow it to see them.** The library can't tell a resource server from an ordinary client, so you have to. Override `mayIntrospect()`:
+So the simplest setup for a resource server is a confidential client whose identifier is the resource that clients ask for, such as `https://api.example.com/v1`.
+
+**Any other resource server gets `{"active": false}` for the tokens of your clients until you allow it to see them.** The library can't tell a resource server from an ordinary client, so you have to. Override `mayIntrospect()`:
 
 ~~~ php
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -133,6 +140,8 @@ Introspecting a refresh token calls `isRefreshTokenRevoked()` of your repository
 ## Opaque access tokens
 
 If your access token entity does not return a JWT, implement `League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface` and set it on both handlers with `setBearerTokenValidator()`. Its `validateBearerToken()` method returns the claims of the token, at least `jti` and `client_id`. It throws an `OAuthServerException` if the token is not valid.
+
+For the revocation handler, use a validator that also accepts expired tokens. Otherwise an expired token is not revoked, although the client is told that it is.
 
 ## What can go wrong
 

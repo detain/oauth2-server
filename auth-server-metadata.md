@@ -83,6 +83,8 @@ $metadata
     ->setIntrospectionEndpointAuthMethodsSupported(['client_secret_basic', 'client_secret_post']);
 ~~~
 
+**Set the authentication methods together with the revocation endpoint.** If `revocation_endpoint_auth_methods_supported` is missing, clients assume that only `client_secret_basic` is accepted. Include `none` if public clients may revoke their tokens. The introspection endpoint does not accept public clients, so don't list `none` there.
+
 There are also setters for `device_authorization_endpoint`, `jwks_uri`, `registration_endpoint`, `protected_resources` and the remaining members of RFC 8414. They only publish a value, they do not add the feature to the server. `setAdditionalMember()` sets members from other specifications.
 
 If you enable the device code grant, remember to call `setDeviceAuthorizationEndpoint()`. The library does not check this.

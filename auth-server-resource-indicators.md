@@ -12,7 +12,7 @@ With [RFC 8707](https://tools.ietf.org/html/rfc8707) a client uses the `resource
 
 Binding a token takes three steps: let the access token carry the resources, decide which resources are allowed, and check them in the resource server.
 
-**If a client sends `resource` and you have not done the first step, the request fails with a `LogicException`.** Requests without the parameter are not affected.
+**If a client sends `resource` and you have not done the first step, the request fails with a `LogicException`.** That already happens at the authorization request, before the user is asked for consent. At the token endpoint it happens before a code or refresh token is used up. Requests without the parameter are not affected.
 
 ## 1. Let the access token carry the resources
 
@@ -34,6 +34,8 @@ class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestricte
     use TokenEntityTrait;
 }
 ~~~
+
+To check this early, the library calls `getNewToken()` of your [access token repository](/access-token-repository-interface/) one more time per request with resources. That token is not persisted or sent to the client, so `getNewToken()` must not store anything.
 
 With `AccessTokenTrait`, the resources go into a custom `resource` claim and `aud` remains the client identifier. A resource server that only looks at `aud` does not see the restriction. If you need the resources in `aud`, use [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
 
@@ -99,7 +101,10 @@ Authorization codes and refresh tokens that were issued without a resource stay 
 
 * Resources are compared as exact strings. `https://api.example.com` and `https://api.example.com/` are different. Publish one form and use it everywhere.
 * A resource has to be an absolute URI without a fragment. This library also refuses user information in the URI.
+* A request can have at most 50 `resource` values. More are refused with `invalid_target`. A subclass of a grant can change the limit with the constant `MAX_RESOURCE_INDICATORS`.
 * The RFC repeats the parameter for several values (`resource=a&resource=b`), of which PHP only keeps the last. The library reads the others from the URI, or from a form-encoded body if that is seekable. If it can't, the token is bound to the last resource only. `resource[]=a&resource[]=b` always works.
 * The device code grant takes `resource` in the token request. In the device authorization request it is refused.
-* A custom response type that does not extend `BearerTokenResponse` has to implement `GrantedResourcesAwareInterface`. One that builds its own refresh token payload has to add the `resources` to it, or the restriction is lost on refresh.
+* A custom response type that does not extend `BearerTokenResponse` has to implement `GrantedResourcesAwareInterface`. The refresh token needs the list as `resources`, or the restriction is lost on refresh.
+* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `$this->getRefreshTokenResources()` to it as `resources`, unless the list is empty. The library can't detect that it is missing.
+* If you override `issueAccessToken()` in a grant, it is called for tokens with resources too. Call the parent method or keep the resources on the token that you return, otherwise a `LogicException` is thrown.
 * A custom `AuthorizationRequestInterface` implementation has to implement `ResourceIndicatorAwareInterface`.
