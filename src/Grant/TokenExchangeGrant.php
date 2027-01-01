@@ -195,9 +195,6 @@ class TokenExchangeGrant extends AbstractGrant
         $userIdentifier = $this->resolveUserIdentifier($exchange, $approval);
         $scopes = $this->resolveScopes($exchange, $approval, $scopes);
 
-        // An override of issueAccessToken() may not check whether the client has to use DPoP
-        $this->assertTokenCanBeIssued($client, $scopes, $userIdentifier);
-
         $restrictions = [
             'expiry' => $this->resolveExpiry($exchange, $approval),
             'actor' => $this->resolveActor($exchange, $approval),
@@ -225,6 +222,9 @@ class TokenExchangeGrant extends AbstractGrant
         ) {
             $authenticationContext = null;
         }
+
+        // An override of issueAccessToken() may not check whether the client has to use DPoP. Last, as it uses up the proof
+        $this->assertTokenCanBeIssued($client, $scopes, $userIdentifier);
 
         $this->restrictions = $restrictions;
 

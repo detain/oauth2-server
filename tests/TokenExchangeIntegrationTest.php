@@ -7,17 +7,21 @@ namespace LeagueTests;
 use DateInterval;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
+use Laminas\Diactoros\Uri;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
+use League\OAuth2\Server\DPoP\DPoPProofValidator;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
 use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\Traits\AuthenticationContextAwareTrait;
 use League\OAuth2\Server\Entities\Traits\DelegatedTokenTrait;
+use League\OAuth2\Server\Entities\Traits\DPoPBoundTokenTrait;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;
 use League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait;
 use League\OAuth2\Server\Entities\Traits\MayActTokenTrait;
@@ -37,6 +41,8 @@ use League\OAuth2\Server\TokenExchange\TokenType;
 use League\OAuth2\Server\TokenServer;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\DPoPClientEntity;
+use LeagueTests\Stubs\DPoPKey;
+use LeagueTests\Stubs\InMemoryDPoPProofRepository;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\TokenExchangePolicy;
 use LeagueTests\TokenExchange\JwtFactory;
@@ -75,9 +81,10 @@ class TokenExchangeIntegrationTest extends TestCase
         $repository = $this->createMock(AccessTokenRepositoryInterface::class);
         $repository->method('getNewToken')->willReturnCallback(
             static function (ClientEntityInterface $client, array $scopes, ?string $userIdentifier): AccessTokenEntityInterface {
-                $token = new class () implements AccessTokenEntityInterface, AuthenticationContextAwareInterface, DelegatedTokenInterface, MayActTokenInterface, ResourceRestrictedTokenInterface {
+                $token = new class () implements AccessTokenEntityInterface, AuthenticationContextAwareInterface, DelegatedTokenInterface, DPoPBoundTokenInterface, MayActTokenInterface, ResourceRestrictedTokenInterface {
                     use AuthenticationContextAwareTrait;
                     use DelegatedTokenTrait;
+                    use DPoPBoundTokenTrait;
                     use EntityTrait;
                     use JwtProfileAccessTokenTrait;
                     use MayActTokenTrait;
@@ -234,6 +241,41 @@ class TokenExchangeIntegrationTest extends TestCase
             } catch (OAuthServerException $exception) {
                 self::assertSame('invalid_dpop_proof', $exception->getErrorType());
             }
+        }
+    }
+
+    public function testRefusedExchangeDoesNotUseUpTheDPoPProof(): void
+    {
+        $proofValidator = new DPoPProofValidator(new InMemoryDPoPProofRepository(), 'https://as.example.com');
+        $refusingServer = $this->createServer();
+        $refusingServer->enableDPoP($proofValidator);
+        $refusingServer->getListenerRegistry()->subscribeTo(
+            RequestEvent::ACCESS_TOKEN_RESOURCES_RESOLVING,
+            static fn (RequestAccessTokenResourcesEvent $event) => $event->denyRequest()
+        );
+        $server = $this->createServer();
+        $server->enableDPoP($proofValidator);
+        $request = self::createRequest()
+            ->withMethod('POST')
+            ->withUri(new Uri('https://as.example.com/token'))
+            ->withHeader('DPoP', (new DPoPKey())->createProof('POST', 'https://as.example.com/token'));
+
+        try {
+            $refusingServer->respondToAccessTokenRequest($request, new Response());
+            self::fail('The listener refuses the resource');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_target', $exception->getErrorType());
+        }
+
+        $response = $server->respondToAccessTokenRequest($request, new Response());
+
+        self::assertSame('DPoP', json_decode((string) $response->getBody(), true)['token_type']);
+
+        try {
+            $server->respondToAccessTokenRequest($request, new Response());
+            self::fail('The proof has been used');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_dpop_proof', $exception->getErrorType());
         }
     }
 }
