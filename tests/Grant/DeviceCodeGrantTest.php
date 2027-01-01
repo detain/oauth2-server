@@ -29,6 +29,7 @@ use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
@@ -570,6 +571,7 @@ class DeviceCodeGrantTest extends TestCase
         $deviceCode->setClient($client);
 
         // Concurrent requests: both see an unused code, but only one of them can claim it
+        /** @var DeviceCodeClaimRepositoryInterface&DeviceCodeRepositoryInterface&MockObject $deviceCodeRepository */
         $deviceCodeRepository = $this->createMockForIntersectionOfInterfaces([
             DeviceCodeRepositoryInterface::class,
             DeviceCodeClaimRepositoryInterface::class,
