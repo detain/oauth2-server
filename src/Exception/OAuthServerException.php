@@ -579,12 +579,12 @@ class OAuthServerException extends Exception
             $authScheme = str_starts_with($this->serverRequest->getHeader('Authorization')[0], 'Bearer') ? 'Bearer' : 'Basic';
 
             $headers['WWW-Authenticate'] = $authScheme . ' realm="OAuth"';
-        } elseif (
-            $this->bearerChallenge !== null
-            // The default without parameters only makes sense together with the error
-            && ($this->dpopChallenge?->hasError() !== true || !$this->bearerChallenge->isEmpty())
-        ) {
-            $headers['WWW-Authenticate'] = $this->getBearerChallengeHeader($this->bearerChallenge);
+        } elseif ($this->bearerChallenge !== null) {
+            $header = $this->getBearerChallengeHeader($this->bearerChallenge);
+
+            if ($header !== null) {
+                $headers['WWW-Authenticate'] = $header;
+            }
         }
 
         // Required with this status code, RFC 9110, section 15.5.6
@@ -607,19 +607,33 @@ class OAuthServerException extends Exception
         return $headers;
     }
 
-    private function getBearerChallengeHeader(BearerChallenge $challenge): string
+    private function getBearerChallengeHeader(BearerChallenge $challenge): ?string
     {
-        // `access_denied` is not an error code of RFC 6750. It remains when the
+        // `access_denied` is not an error code of RFC 6750. It is used when the
         // request had no token, in which case no error information should be
-        // included in the challenge (section 3.1).
-        // The same goes for a request that used the DPoP scheme (RFC 9449, section 7.2).
-        if ($this->errorType === 'access_denied' || $this->dpopChallenge?->hasError() === true) {
-            return $challenge->toHeaderValue();
+        // included in the challenge (section 3.1). The same goes for a request
+        // that used the DPoP scheme (RFC 9449, section 7.2). The error type of a
+        // custom exception may have characters that are not allowed in the header.
+        if (
+            $this->errorType === 'access_denied'
+            || $this->dpopChallenge?->hasError() === true
+            || !BearerChallenge::isValidErrorText($this->errorType)
+        ) {
+            // A challenge needs at least one parameter
+            return $challenge->isEmpty() ? null : $challenge->toHeaderValue();
         }
 
         // The message may come from a custom validator. The description is
-        // optional and also part of the body, so leave it out if it does not fit.
-        $description = BearerChallenge::isValidErrorText($this->getMessage()) ? $this->getMessage() : null;
+        // optional, so leave it out if it does not fit, or if the application
+        // has removed it from the body.
+        $description = $this->getMessage();
+
+        if (
+            !BearerChallenge::isValidErrorText($description)
+            || ($this->getPayload()['error_description'] ?? null) !== $description
+        ) {
+            $description = null;
+        }
 
         return $challenge->toHeaderValue(
             $this->errorType,

@@ -101,11 +101,17 @@ class ResourceServerTest extends TestCase
         $server = $this->createServer();
         $server->setBearerChallenge($this->challenge());
 
+        // PSR-7 implementations do not have to trim header values
+        $untrimmedRequest = $this->createMock(ServerRequestInterface::class);
+        $untrimmedRequest->method('hasHeader')->willReturn(true);
+        $untrimmedRequest->method('getHeader')->willReturn([' Bearer abc']);
+
         foreach (
             [
                 [$this->requestWithExpiredToken(), 'Access token could not be verified'],
                 [$this->bearerRequest(), 'The JWT string must have two dots'],
                 [$this->bearerRequest('bearer'), 'The JWT string must have two dots'],
+                [$untrimmedRequest, 'The JWT string must have two dots'],
             ] as [$request, $hint]
         ) {
             $exception = $this->reject($server, $request);
@@ -173,6 +179,26 @@ class ResourceServerTest extends TestCase
         );
     }
 
+    public function testInvalidRequestIsChallenged(): void
+    {
+        $server = $this->createServer(OAuthServerException::invalidRequest('access_token'));
+        $server->setBearerChallenge(new BearerChallenge('api'));
+        $exception = $this->reject($server, $this->bearerRequest());
+
+        self::assertSame(400, $exception->getHttpStatusCode());
+        self::assertStringStartsWith(
+            'Bearer realm="api", error="invalid_request", ',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+
+        $original = new OAuthServerException('message', 100, 'access_denied', 400);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+        self::assertSame('Bearer realm="api"', $original->getHttpHeaders()['WWW-Authenticate']);
+    }
+
     public function testCustomErrorIsKept(): void
     {
         $server = $this->createServer(
@@ -183,6 +209,93 @@ class ResourceServerTest extends TestCase
         self::assertSame(
             'Bearer realm="api", error="insufficient_user_authentication"',
             $this->reject($server, $this->bearerRequest())->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
+    /**
+     * The same exception results in a normal response without a challenge.
+     */
+    public function testErrorTypeThatIsNotAllowedInTheHeaderIsLeftOut(): void
+    {
+        foreach (['', 'a "b"', 'a\\b', "a\r\nX-Injected: 1", 'é'] as $errorType) {
+            $server = $this->createServer(new OAuthServerException('message', 100, $errorType, 401));
+            $server->setBearerChallenge(new BearerChallenge('api'));
+            $response = $this->reject($server, $this->bearerRequest())->generateHttpResponse(new Response());
+
+            self::assertSame(401, $response->getStatusCode());
+            self::assertSame(['Bearer realm="api"'], $response->getHeader('WWW-Authenticate'));
+            self::assertSame($errorType, $this->decode($response)['error']);
+        }
+    }
+
+    public function testChangedPayloadIsKept(): void
+    {
+        $original = OAuthServerException::accessDenied('internal hint');
+        $original->setPayload(['error' => 'access_denied', 'trace_id' => '42']);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        $exception = $this->reject($server, $this->bearerRequest());
+
+        self::assertSame(['error' => 'invalid_token', 'trace_id' => '42'], $exception->getPayload());
+        self::assertSame('internal hint', $exception->getHint());
+        self::assertSame($original, $exception->getPrevious());
+        self::assertSame(
+            'Bearer realm="api", error="invalid_token"',
+            $exception->getHttpHeaders()['WWW-Authenticate']
+        );
+
+        $original->setPayload(['error' => 'custom', 'error_description' => 'Custom']);
+
+        self::assertSame(
+            ['error' => 'custom', 'error_description' => 'Custom'],
+            $this->reject($server, $this->bearerRequest())->getPayload()
+        );
+    }
+
+    public function testMessageThatIsNotInThePayloadIsNotSent(): void
+    {
+        $exception = new OAuthServerException('User 42 is banned', 100, 'invalid_token', 401);
+        $exception->setPayload(['error' => 'invalid_token']);
+        $server = $this->createServer($exception);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame(
+            'Bearer realm="api", error="invalid_token"',
+            $this->reject($server, $this->bearerRequest())->getHttpHeaders()['WWW-Authenticate']
+        );
+    }
+
+    public function testSubclassOfTheExceptionIsKept(): void
+    {
+        $original = new class ('Locked', 50, 'access_denied', 401) extends OAuthServerException {
+        };
+        $server = $this->createServer($original);
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+        self::assertSame('access_denied', $original->getPayload()['error']);
+        self::assertSame('Bearer realm="api"', $original->getHttpHeaders()['WWW-Authenticate']);
+    }
+
+    public function testForbiddenRequestWithTokenGetsNoChallenge(): void
+    {
+        $original = new OAuthServerException('No access to this tenant', 9, 'access_denied', 403);
+        $server = $this->createServer($original);
+        $server->setBearerChallenge($this->challenge());
+
+        self::assertSame($original, $this->reject($server, $this->bearerRequest()));
+
+        $response = $original->generateHttpResponse(new Response());
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('access_denied', $this->decode($response)['error']);
+        self::assertFalse($response->hasHeader('WWW-Authenticate'));
+
+        // The client needs the challenge to find out how to get a token
+        self::assertStringStartsWith(
+            'Bearer realm="api", scope=',
+            $this->reject($server, new ServerRequest())->getHttpHeaders()['WWW-Authenticate']
         );
     }
 
@@ -226,10 +339,16 @@ class ResourceServerTest extends TestCase
         $server = $this->createServer();
         $server->setBearerChallenge($this->challenge());
 
-        $exception = $server->insufficientScope(['files:read', 'files:write'], 'File write permission required');
+        $previous = new LogicException();
+        $exception = $server->insufficientScope(
+            ['files:read', 'files:write'],
+            'File write permission required',
+            $previous
+        );
         $response = $exception->generateHttpResponse(new Response());
 
         self::assertSame(18, $exception->getCode());
+        self::assertSame($previous, $exception->getPrevious());
         self::assertSame(403, $response->getStatusCode());
         self::assertSame(
             ['error' => 'insufficient_scope', 'error_description' => 'File write permission required'],

@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
+use League\OAuth2\Server\BearerChallenge;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\DPoP\DPoPChallenge;
 use League\OAuth2\Server\DPoP\DPoPProofValidator;
@@ -442,32 +443,108 @@ class DPoPResourceServerTest extends TestCase
         }
     }
 
+    private function createServerThatThrows(OAuthServerException $exception): ResourceServer
+    {
+        $validator = $this->createMock(AuthorizationValidatorInterface::class);
+        $validator->method('validateAuthorization')->willThrowException($exception);
+
+        return $this->createServer(validator: $validator);
+    }
+
     public function testErrorsOfACustomValidator(): void
     {
-        $validator = new class () implements AuthorizationValidatorInterface {
-            public OAuthServerException $exception;
-
-            public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
-            {
-                throw $this->exception;
-            }
-        };
-        $server = $this->createServer(validator: $validator);
         $request = $this->createBoundRequest($this->createToken($this->key));
 
-        $validator->exception = new OAuthServerException('Not allowed', 1, 'insufficient_scope', 403);
         $this->assertRejected(
-            $server,
+            $this->createServerThatThrows(new OAuthServerException('Not allowed', 1, 'insufficient_scope', 403)),
             $request,
             'insufficient_scope',
             'DPoP error="insufficient_scope", error_description="Not allowed", algs="ES256"',
             status: 403
         );
 
-        $validator->exception = new OAuthServerException("Not\r\nallowed", 1, 'custom', 401);
+        $server = $this->createServerThatThrows(new OAuthServerException("Not\r\nallowed", 1, 'custom', 401));
         $this->assertRejected($server, $request, 'custom', 'DPoP error="custom", algs="ES256"');
 
-        $validator->exception = OAuthServerException::serverError('Database');
+        $server = $this->createServerThatThrows(OAuthServerException::serverError('Database'));
         $this->assertRejected($server, $request, 'server_error', null, status: 500);
+    }
+
+    public function testErrorTypeThatIsNotAllowedInTheHeaderIsLeftOut(): void
+    {
+        $request = $this->createBoundRequest($this->createToken($this->key));
+
+        foreach ([$request, self::createRequest('Bearer abc')] as $rejected) {
+            $server = $this->createServerThatThrows(new OAuthServerException('Not allowed', 1, 'a "b"', 401));
+            $this->assertRejected($server, $rejected, 'a "b"', self::CHALLENGE);
+
+            $server->setBearerChallenge(new BearerChallenge('api'));
+            $this->assertRejected($server, $rejected, 'a "b"', 'Bearer realm="api", ' . self::CHALLENGE);
+        }
+    }
+
+    public function testChangedPayloadIsKept(): void
+    {
+        $invalidToken = 'error="invalid_token", error_description="The access token provided is expired, revoked, malformed, or '
+            . 'invalid for other reasons."';
+
+        foreach (['DPoP', 'Bearer'] as $scheme) {
+            $exception = OAuthServerException::accessDenied('internal hint');
+            $server = $this->createServerThatThrows($exception);
+            $server->setBearerChallenge(new BearerChallenge('api'));
+            $request = $this->createBoundRequest($this->createToken($this->key), scheme: $scheme);
+            $challenge = $scheme === 'DPoP'
+                ? 'Bearer realm="api", DPoP ' . $invalidToken . ', algs="ES256"'
+                : 'Bearer realm="api", ' . $invalidToken . ', ' . self::CHALLENGE;
+
+            $this->assertRejected($server, $request, 'invalid_token', $challenge, 'internal hint');
+
+            $exception->setPayload(['error' => 'access_denied', 'trace_id' => '42']);
+
+            try {
+                $server->validateAuthenticatedRequest($request);
+                self::fail('The request was accepted');
+            } catch (OAuthServerException $rejection) {
+                self::assertSame($exception, $rejection->getPrevious());
+                self::assertSame(['error' => 'invalid_token', 'trace_id' => '42'], $rejection->getPayload());
+                self::assertStringNotContainsString('description', $rejection->getHttpHeaders()['WWW-Authenticate']);
+            }
+        }
+    }
+
+    public function testSubclassOfTheExceptionIsKept(): void
+    {
+        $exceptions = [
+            'Bearer realm="api", ' . self::CHALLENGE => new class ('Locked', 50, 'access_denied', 401) extends OAuthServerException {
+            },
+            'Bearer realm="api", DPoP error="invalid_token", error_description="Locked", algs="ES256"' => new class ('Locked', 50, 'invalid_token', 401) extends OAuthServerException {
+            },
+        ];
+
+        foreach ($exceptions as $challenge => $exception) {
+            $server = $this->createServerThatThrows($exception);
+            $server->setBearerChallenge(new BearerChallenge('api'));
+
+            try {
+                $server->validateAuthenticatedRequest($this->createBoundRequest($this->createToken($this->key)));
+                self::fail('The request was accepted');
+            } catch (OAuthServerException $rejection) {
+                self::assertSame($exception, $rejection);
+                self::assertSame($challenge, $rejection->getHttpHeaders()['WWW-Authenticate']);
+            }
+        }
+    }
+
+    public function testForbiddenRequestWithTokenGetsNoChallenge(): void
+    {
+        $server = $this->createServerThatThrows(new OAuthServerException('Not allowed', 9, 'access_denied', 403));
+        $server->setBearerChallenge(new BearerChallenge('api'));
+
+        foreach (['DPoP', 'Bearer'] as $scheme) {
+            $request = $this->createBoundRequest($this->createToken($this->key), scheme: $scheme);
+            $this->assertRejected($server, $request, 'access_denied', null, status: 403);
+        }
+
+        $this->assertRejected($server, self::createRequest(null), 'access_denied', 'Bearer realm="api"', status: 403);
     }
 }

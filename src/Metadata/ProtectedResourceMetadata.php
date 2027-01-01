@@ -36,6 +36,13 @@ use function substr;
  * OAuth 2.0 Protected Resource Metadata (RFC 9728).
  *
  * Signed metadata (section 2.2) is not supported.
+ *
+ * The document only tells clients about the resource. Publishing it does not
+ * make ResourceServer check that an access token was issued for the resource:
+ * without such a check, a token for another resource of the same authorization
+ * server is accepted as well (section 7.4). If there is more than one resource,
+ * call BearerTokenValidator::setResourceIdentifiers(), or use
+ * JwtProfileTokenValidator, which always checks the audience.
  */
 final class ProtectedResourceMetadata implements JsonSerializable
 {
@@ -341,11 +348,13 @@ final class ProtectedResourceMetadata implements JsonSerializable
                 throw new InvalidArgumentException(sprintf('`%s` cannot have a language tag', $baseName));
             }
 
-            if (!is_string($value)) {
-                throw new InvalidArgumentException(sprintf('`%s` must be a string', $name));
-            }
+            if (!self::isEmpty($value)) {
+                if (!is_string($value)) {
+                    throw new InvalidArgumentException(sprintf('`%s` must be a string', $name));
+                }
 
-            $value = $this->validateLocalizable($baseName, $value);
+                $value = $this->validateLocalizable($baseName, $value);
+            }
         }
 
         try {
@@ -368,7 +377,7 @@ final class ProtectedResourceMetadata implements JsonSerializable
     {
         return array_filter(
             $this->parameters,
-            static fn (mixed $value): bool => !in_array($value, [null, '', []], true)
+            static fn (mixed $value): bool => !self::isEmpty($value)
         );
     }
 
@@ -394,6 +403,11 @@ final class ProtectedResourceMetadata implements JsonSerializable
         return $response
             ->withStatus(200)
             ->withHeader('Content-Type', 'application/json');
+    }
+
+    private static function isEmpty(mixed $value): bool
+    {
+        return in_array($value, [null, '', []], true);
     }
 
     /**
