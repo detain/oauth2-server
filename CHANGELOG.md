@@ -46,12 +46,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `invalid_dpop_proof` and `use_dpop_nonce` errors with `OAuthServerException::invalidDPoPProof()` and `OAuthServerException::useDPoPNonce()`
 - Pushed authorization requests can carry a DPoP proof, which has the same effect as `dpop_jkt`. Introspection reports `cnf` and the token type `DPoP` for bound tokens, and `AuthorizationServerMetadata::fromAuthorizationServer()` announces the accepted algorithms
 - Optional `RefreshTokenPolicyInterface` for the refresh token repository, which decides per token whether a refresh token is issued (Issue #1005)
+- PSR-15 middleware for the resource server, `ResourceServerRequestMiddleware` (Issue #942)
 
 ### Changed
 
 - Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both (upstream PR #1537)
 - Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
 - `BearerTokenValidator` rejects access tokens with a `cnf.jkt` claim, unless they are sent with a DPoP proof to a resource server that has DPoP enabled
+- `psr/http-factory` is now a direct dependency (Issue #942)
 
 ### Fixed
 
