@@ -19,12 +19,13 @@ Use `JwtProfileAccessTokenTrait` instead of `AccessTokenTrait`:
 ~~~ php
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
+use League\OAuth2\Server\Entities\SelfCheckingAccessTokenInterface;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;
 use League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait;
 use League\OAuth2\Server\Entities\Traits\ResourceRestrictedTokenTrait;
 use League\OAuth2\Server\Entities\Traits\TokenEntityTrait;
 
-class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestrictedTokenInterface
+class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestrictedTokenInterface, SelfCheckingAccessTokenInterface
 {
     use EntityTrait;
     use JwtProfileAccessTokenTrait;
@@ -34,6 +35,8 @@ class AccessTokenEntity implements AccessTokenEntityInterface, ResourceRestricte
 ~~~
 
 `ResourceRestrictedTokenInterface` is only needed if clients send the `resource` parameter, see [Resource indicators](/authorization-server/resource-indicators/). The requested resources then become the `aud` claim.
+
+`SelfCheckingAccessTokenInterface` has no trait of its own, `JwtProfileAccessTokenTrait` has its method. With it, a token that can't be issued is noticed before a code is used up or old tokens are revoked. **Without it, the error only comes when the response is created**, and a client that refreshes its tokens has lost them by then.
 
 Set the issuer and the default audience in your [access token repository](/access-token-repository-interface/):
 
@@ -61,7 +64,7 @@ public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, 
 * `setDefaultAudience(string ...$audience)` - the API(s) a token is for if the client did not ask for a resource. Required, unless every token is bound to a resource
 * `setKeyId(?string $keyId)` - optional, adds a `kid` header
 
-If the issuer or the audience is missing, a `LogicException` is thrown when the token is created. The client identifier is never used as the audience.
+If the issuer or the audience is missing, a `LogicException` is thrown. The client identifier is never used as the audience.
 
 The payload of an issued token looks like this, and the header has `"typ": "at+jwt"`:
 
@@ -84,8 +87,8 @@ The payload of an issued token looks like this, and the header has `"typ": "at+j
 
 You can override these methods in your entity:
 
-* `getExtraClaims(): array` (protected) - add claims such as `roles`. Claims that the library sets itself are refused with a `LogicException`: the registered JWT claims, `client_id`, `scope` and `act`, and also `cnf`, `acr` and `auth_time` if the token has them
-* `getAudience(): array` (public) - choose the audience yourself
+* `getExtraClaims(): array` (protected) - add claims such as `roles`. Claims that the library sets itself are refused with a `LogicException`: the registered JWT claims, `client_id`, `scope` and `act`, and also `cnf`, `may_act`, `acr` and `auth_time` if the token has them. The method may be called more than once for a token
+* `getAudience(): array` (public) - choose the audience yourself, by the client and the scopes of the token. The request is not known here
 * `getSubjectIdentifier(): string` (protected) - change `sub`. By default it is the user identifier, or the client identifier if there is no user
 
 Make sure that a client identifier can never be equal to a user identifier. A resource server can't tell them apart by `sub`.

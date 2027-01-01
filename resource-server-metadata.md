@@ -43,6 +43,8 @@ $app->get('/.well-known/oauth-protected-resource/v1', function (ServerRequestInt
 
 `bearer_methods_supported` is `["header"]` by default, because that is the only place where this library looks for a token. The class has a setter for every parameter of the RFC except signed metadata. If you use [DPoP](/authorization-server/dpop/), set `setDpopSigningAlgValuesSupported()` to the algorithms of your proof validator, and `setDpopBoundAccessTokensRequired(true)` if the API requires it. `setAdditionalMember()` sets other parameters and translations, such as `resource_name#it`. Caching and CORS headers are up to your application.
 
+**Publishing the document does not make the resource server check anything.** To refuse tokens that were issued for another API, also call [`setResourceIdentifiers()`](/resource-server/securing-your-api/#accept-only-tokens-for-this-api), or use JWT profile access tokens.
+
 ## Sending challenges
 
 ~~~ php
@@ -57,7 +59,7 @@ $server->setBearerChallenge(new BearerChallenge(
 ));
 ~~~
 
-All three arguments are optional, but at least one is needed. Every exception that `validateAuthenticatedRequest()` throws for a rejected request now carries the challenge, so it also works with the [middleware](/resource-server/securing-your-api/#setup).
+All three arguments are optional, but at least one is needed. Exceptions that `validateAuthenticatedRequest()` throws for a rejected request now carry the challenge, so it also works with the [middleware](/resource-server/securing-your-api/#setup).
 
 A request without a Bearer token gets a challenge without an error code:
 
@@ -67,6 +69,12 @@ WWW-Authenticate: Bearer realm="api", scope="files:read", resource_metadata="htt
 ~~~
 
 If there was a token, but it is expired, revoked or malformed, the header also has `error="invalid_token"` and an `error_description`. The error in the JSON body changes from `access_denied` to `invalid_token`.
+
+If you throw exceptions in a validator of your own:
+
+* An `access_denied` error with the status 403 for a request with a token gets no challenge, because a new token would not help.
+* An exception of a subclass of `OAuthServerException` is not turned into `invalid_token`. Use that error type yourself if you want it.
+* If you changed the payload with `setPayload()`, it is kept. An `error_description` that you removed is not in the header either.
 
 ## Insufficient scope
 
@@ -89,6 +97,6 @@ List all scopes that the operation needs, not only the missing ones. The `reques
 
 ## What can go wrong
 
-* Clients require `resource` to be identical to the identifier they use. Use the same string here, for the [resource identifiers](/resource-server/securing-your-api/) of the validator and in the documentation of your API.
+* Clients require `resource` to be identical to the identifier they use, and strict ones to the URL that they requested. Use the same string here, for the [resource identifiers](/resource-server/securing-your-api/) of the validator and in the documentation of your API.
 * The resource identifier and the authorization servers have to be `https` URLs without a fragment. Invalid values throw an `InvalidArgumentException`.
 * Some web servers remove the `Authorization` header. Every request then looks like one without a token.

@@ -76,6 +76,7 @@ openssl pkey -in private.key -pubout -out public.key
 
 * **Everything that verifies your access tokens has to support the algorithm.** The resource server of this library does, in the same version. If other software verifies them, check that first. RFC 9068 only requires RS256 for [JWT profile access tokens](/authorization-server/jwt-access-tokens/).
 * A server only knows one key. If you replace it, access tokens that were signed with the old one are rejected at once. Refresh tokens are not affected, so clients can get a new access token.
+* A file with both the private and the public key or certificate also works as the public key. Better keep the private key away from resource servers.
 * Keep the private key readable for the web server only (600 or 660), and the public key writable for its owner only (644). Otherwise a notice is raised.
 
 ## Generating encryption keys

@@ -16,7 +16,7 @@ This method should return an implementation of `\League\OAuth2\Server\Entities\A
 
 The library does not set the client, the scopes and the user identifier on the entity. Do that here, with the arguments of this method.
 
-Don't store the token here but in `persistNewAccessToken()`. In the unreleased version of this fork, this method is also called to check whether the entity supports a feature such as [resource indicators](/authorization-server/resource-indicators/), and that token is never used.
+Don't store the token here but in `persistNewAccessToken()`. In the unreleased version of this fork, this method is also called to check whether a token can be issued at all, before a code is used up or old tokens are revoked. So it may be called for a token that is never issued.
 
 The unreleased version of this fork has optional additions for the entity:
 
@@ -25,8 +25,10 @@ The unreleased version of this fork has optional additions for the entity:
 * `DPoPBoundTokenInterface` and `DPoPBoundTokenTrait` for tokens that are bound to a key of the client, see [DPoP](/authorization-server/dpop/)
 * `AuthenticationContextAwareInterface` and `AuthenticationContextAwareTrait` for the `acr` and `auth_time` claims, see [Step-up authentication](/authorization-server/step-up-authentication/)
 * `DelegatedTokenInterface` and `DelegatedTokenTrait` for the `act` claim, see [Token exchange grant](/authorization-server/token-exchange-grant/)
+* `MayActTokenInterface` and `MayActTokenTrait` for the `may_act` claim, see [Token exchange grant](/authorization-server/token-exchange-grant/#delegation-and-impersonation)
+* `SelfCheckingAccessTokenInterface` if your entity can't always be turned into a token. Its method `assertCanBeIssued()` throws a `LogicException` then, before old tokens are revoked. [JWT profile access tokens](/authorization-server/jwt-access-tokens/) should use it
 
-They can be combined. The interfaces are in `League\OAuth2\Server\Entities`, and the traits in `League\OAuth2\Server\Entities\Traits`.
+They can be combined. The interfaces are in `League\OAuth2\Server\Entities`, and the traits in `League\OAuth2\Server\Entities\Traits`. Don't set the actor, `may_act`, the resources or the authentication context in this method. The grants do that, and some of them fail if they find other values.
 
 To add your own claims to the default access tokens, see [Custom claims](/resource-server/securing-your-api/#custom-claims).
 

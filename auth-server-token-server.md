@@ -60,7 +60,7 @@ The client sends a POST request with the `token` and its credentials. `token_typ
 
 * Clients can only revoke their own tokens.
 * Revoking a refresh token also revokes the access token that was issued with it. Revoking an access token does not revoke the refresh token.
-* The response is an empty 200, also if the token is unknown, already revoked or belongs to another client.
+* The response is an empty 200, also if the token is unknown, already revoked or belongs to another client. A token of another client is not revoked. RFC 7009 wants an error for it, but that would tell somebody who found a token that it is genuine.
 * The validity period of an access token is ignored, so an expired token is revoked too. A resource server may have a clock that differs or tolerate some clock skew, and would still accept a token that looks expired here.
 * `revokeRefreshToken()` and `revokeAccessToken()` of your repositories can be called for a token that is already revoked. They must not fail then.
 
@@ -111,7 +111,7 @@ The response for an active access token looks like this:
 
 ### Who may introspect a token
 
-The caller has to be a confidential client. By default it only sees the tokens that were issued to it, and access tokens that are meant for it. Those have its client identifier in `aud`, or as one of their [resources](/authorization-server/resource-indicators/). Every other token is reported as `{"active": false}`.
+The caller has to be a confidential client. By default it only sees the tokens that were issued to it, and access tokens that are meant for it. Those have its client identifier in `aud`, or as one of their [resources](/authorization-server/resource-indicators/). Every other token is reported as `{"active": false}`. The same goes for a token that has expired or is not valid yet, without any tolerance for clock differences.
 
 So the simplest setup for a resource server is a confidential client whose identifier is the resource that clients ask for, such as `https://api.example.com/v1`.
 
@@ -141,9 +141,13 @@ Introspecting a refresh token calls `isRefreshTokenRevoked()` of your repository
 
 ## Opaque access tokens
 
-If your access token entity does not return a JWT, implement `League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface` and set it on both handlers with `setBearerTokenValidator()`. Its `validateBearerToken()` method returns the claims of the token, at least `jti` and `client_id`. If the token is bound to a key, it also has to return `cnf`. It throws an `OAuthServerException` if the token is not valid.
+If your access token entity does not return a JWT, implement `League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface` and set it on both handlers with `setBearerTokenValidator()`. Its `validateBearerToken()` method returns the claims of the token:
 
-For the revocation handler, use a validator that also accepts expired tokens. Otherwise an expired token is not revoked, although the client is told that it is.
+* `jti` and `client_id` are always needed.
+* `exp` and `nbf` if the token has such limits, as a date object or a Unix timestamp. **Without `exp`, introspection reports an expired token as active.**
+* `cnf` if the token is bound to a key.
+
+It throws an `OAuthServerException` if the token is unknown or revoked, but it should accept a token that has expired or is not valid yet. Introspection checks the dates itself, and revocation can only revoke what the validator accepts. So the same validator can serve both handlers.
 
 ## What can go wrong
 
@@ -151,3 +155,4 @@ For the revocation handler, use a validator that also accepts expired tokens. Ot
 * `OAuthServerException` can also be a `server_error`. `generateHttpResponse()` sends it as a 500.
 * Both RFCs ask for protection against guessing. Rate limiting is up to your application.
 * Parameters are only read from the request body.
+* A token with more than 262,144 characters is refused with `invalid_request` and the status 413.

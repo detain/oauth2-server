@@ -67,7 +67,8 @@ class RefreshTokenRepository implements RefreshTokenRepositoryInterface, Refresh
 * The client and the user are available with `$accessToken->getClient()` and `$accessToken->getUserIdentifier()`.
 * `$grantType` is the grant of the current request, so `refresh_token` on a refresh.
 * The method can only say no. It is not called for clients that may not use the `refresh_token` grant.
-* If it returns `false` on a refresh, the client gets a last access token and the session ends. The used refresh token is revoked, also with `revokeRefreshTokens(false)`.
+* If it returns `false` on a refresh, the client gets a last access token and the session ends.
+* With `revokeRefreshTokens(false)` the used refresh token stays valid, so the method also decides about that one, by its own scopes. It is revoked if the answer is `false`. Other refresh tokens of the same session are not known to the grant. Each of them gives one more access token before it is revoked too. To end such a session at once, revoke all of its refresh tokens in your repository.
 
 The policy works for all grants that issue refresh tokens. The repository that you pass to each grant has to implement it.
 

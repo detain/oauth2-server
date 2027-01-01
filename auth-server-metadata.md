@@ -61,7 +61,7 @@ AuthorizationServerMetadata::getWellKnownUrl('https://as.example.com/tenant1');
 
 ## What is derived from the server
 
-* `grant_types_supported` - the identifiers of the enabled grants, including custom ones
+* `grant_types_supported` - the identifiers of the enabled grants, including custom ones. The implicit grant is left out if [DPoP is required](/authorization-server/dpop/#requiring-dpop) for all clients, because it is refused then
 * `response_types_supported` and `response_modes_supported` - from the authorization code and implicit grants
 * `code_challenge_methods_supported` - the PKCE methods that the authorization code grant accepts
 * `token_endpoint_auth_methods_supported` - `client_secret_basic` and `client_secret_post`, plus `none` if the authorization code, device code, password or refresh token grant is enabled, and `private_key_jwt` if you set a [validator for client assertions](/authorization-server/client-authentication/#private_key_jwt)
@@ -72,7 +72,7 @@ AuthorizationServerMetadata::getWellKnownUrl('https://as.example.com/tenant1');
 
 Call `setTokenEndpointAuthMethodsSupported()` if you have no public clients, or if a custom grant authenticates clients in another way.
 
-A custom grant that uses the authorization endpoint can implement `League\OAuth2\Server\Metadata\AuthorizationEndpointMetadataInterface` to have its response types, response modes and code challenge methods included.
+A custom grant that uses the authorization endpoint can implement `League\OAuth2\Server\Metadata\AuthorizationEndpointMetadataInterface` to have its response types, response modes and code challenge methods included. Otherwise set them yourself. If no other grant uses the authorization endpoint, the document is refused until you call `setResponseTypesSupported()`.
 
 ## Other endpoints
 
@@ -94,11 +94,11 @@ If you use [pushed authorization requests](/authorization-server/pushed-authoriz
 
 There are also setters for `device_authorization_endpoint`, `jwks_uri`, `registration_endpoint`, `protected_resources` and the remaining members of RFC 8414. They only publish a value, they do not add the feature to the server. `setAdditionalMember()` sets members from other specifications.
 
-If you enable the device code grant or pushed authorization requests, remember to set the endpoint. The library does not check this.
+If you enable the [device code grant](/authorization-server/device-code-grant/) or pushed authorization requests, remember to set the endpoint. The library only notices that it is missing if you require pushed authorization requests for all clients.
 
 ## What can go wrong
 
 * Clients compare the issuer character by character, so `https://as.example.com` and `https://as.example.com/` are two different issuers. Use the same string everywhere.
 * `fromAuthorizationServer()` throws a `LogicException` if no grant is enabled, or if a grant or the validator for client assertions was given another issuer.
-* Setters throw an `InvalidArgumentException` for invalid values. Endpoints and the issuer have to be `https` URLs.
+* Setters throw an `InvalidArgumentException` for invalid values. Endpoints and the issuer have to be valid `https` URLs without user information.
 * `generateHttpResponse()` and `toArray()` throw a `LogicException` if the document is incomplete, for example if the token endpoint is missing.
