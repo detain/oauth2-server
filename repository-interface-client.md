@@ -22,3 +22,5 @@ The client secret may or may not be provided depending on the request sent by th
 You can use the grant type to determine if the client is permitted to use the grant type.
 
 If the client's credentials are validated you should return `true`, otherwise return `false`.
+
+In the unreleased version of this fork, this method is not called if a confidential client sends no secret, or if the client authenticates with a signed JWT. The grant type is `null` for the revocation and introspection endpoints. See [Client authentication](/authorization-server/client-authentication/) for an example and for the other methods.

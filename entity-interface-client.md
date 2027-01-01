@@ -22,6 +22,16 @@ If a client has just one redirect URI associated with it, this method will retur
 
 This method can be used to check if the client is confidential or not. Confidential clients are able to securely authenticate with authorization servers. If a client is not confidential, it is called a public client and is unable to use registered secrets, as it cannot keep them secure. Applications running in the browser or on a mobile device are unable to keep client secrets secure.
 
+## Optional interfaces
+
+_These interfaces are in the unreleased version of this fork._
+
+Implement them in addition to this interface if you need them. They are in the namespace `League\OAuth2\Server\Entities`:
+
+* `ClientAssertionEntityInterface` - `getClientAssertionKeys(): ?array` returns the public keys of a client that [authenticates with a signed JWT](/authorization-server/client-authentication/#private_key_jwt). It extends `ClientEntityInterface`
+* `DPoPClientEntityInterface` - `hasDPoPBoundAccessTokens(): bool` tells whether the client [has to use DPoP](/authorization-server/dpop/#requiring-dpop)
+* `PushedAuthorizationRequestClientInterface` - `requiresPushedAuthorizationRequests(): bool` tells whether the client [has to push its authorization requests](/authorization-server/pushed-authorization-requests/#requiring-it)
+
 ## FUTURE VERSION - supportsGrantType(string $grantType): bool
 
 This signature is not currently included in the oauth2 client entity interface but we are listing it here as you can implement this on your clients now, if you wish. The function allows you to check if the calling client is allowed to use a particular grant type. If the client is not allowed to support the grant type, it will receive an `unauthorized_client` error response.
