@@ -19,6 +19,7 @@ use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -56,6 +57,17 @@ use function sprintf;
  * token type, and its policy approves the request. The new token is always an
  * access token, and no refresh token is issued: refreshing would lose the actor
  * and outlive the subject token.
+ *
+ * Revoking the subject token does not revoke the tokens that were issued for it.
+ * If that is needed, store which token each one comes from with a listener for
+ * the TokenExchangedEvent, and revoke them together.
+ *
+ * @phpstan-type Restrictions array{
+ *     expiry: DateTimeImmutable|null,
+ *     actor: Actor|null,
+ *     mayAct: array<array-key, mixed>|null,
+ *     resources: list<non-empty-string>
+ * }
  */
 class TokenExchangeGrant extends AbstractGrant
 {
@@ -74,9 +86,9 @@ class TokenExchangeGrant extends AbstractGrant
     private int $maxActorChainLength = 5;
 
     /**
-     * What to apply to the access token that is being issued. Null again once that is done
+     * What to apply to the access token that is being issued
      *
-     * @var array{expiry: DateTimeImmutable|null, actor: Actor|null, resources: list<non-empty-string>}|null
+     * @var Restrictions|null
      */
     private ?array $restrictions = null;
 
@@ -108,7 +120,7 @@ class TokenExchangeGrant extends AbstractGrant
      * Let clients exchange tokens without authentication.
      *
      * Anyone who gets hold of a token can then exchange it for others, by using the identifier of a public client
-     * (RFC 8693, sections 2.1 and 5).
+     * (RFC 8693, section 2.1).
      */
     public function allowPublicClients(): void
     {
@@ -181,9 +193,14 @@ class TokenExchangeGrant extends AbstractGrant
         $userIdentifier = $this->resolveUserIdentifier($exchange, $approval);
         $scopes = $this->resolveScopes($exchange, $approval, $scopes);
 
-        $this->restrictions = [
+        // An override of issueAccessToken() may not check whether the client has to use DPoP
+        $this->assertTokenCanBeIssued($client, $scopes, $userIdentifier);
+
+        $restrictions = [
             'expiry' => $this->resolveExpiry($exchange, $approval),
             'actor' => $this->resolveActor($exchange, $approval),
+            // Otherwise a second exchange would get around the statement of the subject token
+            'mayAct' => $subjectToken->getMayAct(),
             // Listeners for the resources of all grants can only refuse or change what the policy has approved
             'resources' => $this->resolveResources(
                 $request,
@@ -193,6 +210,7 @@ class TokenExchangeGrant extends AbstractGrant
                 $this->resolveResourceRestriction($exchange, $approval)
             ),
         ];
+        $this->restrictions = $restrictions;
 
         // RFC 9470: the user has not authenticated again. Other issuers have their own meaning of these claims.
         $authenticationContext = $exchange->getSubjectTokenType() === TokenType::ACCESS_TOKEN
@@ -204,10 +222,12 @@ class TokenExchangeGrant extends AbstractGrant
                 $authenticationContext,
                 fn (): AccessTokenEntityInterface => $this->issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes)
             );
-            $this->assertRestrictionsApplied();
         } finally {
             $this->restrictions = null;
         }
+
+        // An override of issueAccessToken() may have left something out
+        $this->assertRestrictionsApplied($accessToken, $restrictions);
 
         $this->getEmitter()->emit(new TokenExchangedEvent(RequestEvent::ACCESS_TOKEN_ISSUED, $exchange, $accessToken));
 
@@ -366,6 +386,14 @@ class TokenExchangeGrant extends AbstractGrant
         $subjectToken = $exchange->getSubjectToken();
 
         if (!$subjectToken->representsClient()) {
+            // The `sub` and `aud` of the new token would be the same, as in a token the client got for itself
+            if ($subjectToken->getSubject() === $exchange->getClient()->getIdentifier()) {
+                throw OAuthServerException::invalidRequest(
+                    'subject_token',
+                    'The subject has the same identifier as the client'
+                );
+            }
+
             return $subjectToken->getSubject();
         }
 
@@ -523,6 +551,9 @@ class TokenExchangeGrant extends AbstractGrant
 
     /**
      * {@inheritdoc}
+     *
+     * An override of issueAccessToken() has to call this before it stores the token. Otherwise the client gets an error,
+     * but only after an access token without the restrictions has been stored.
      */
     protected function prepareAccessToken(AccessTokenEntityInterface $accessToken): void
     {
@@ -532,7 +563,7 @@ class TokenExchangeGrant extends AbstractGrant
             return;
         }
 
-        ['expiry' => $expiry, 'actor' => $actor, 'resources' => $resources] = $this->restrictions;
+        ['expiry' => $expiry, 'actor' => $actor, 'mayAct' => $mayAct, 'resources' => $resources] = $this->restrictions;
 
         if ($expiry !== null && $expiry < $accessToken->getExpiryDateTime()) {
             $accessToken->setExpiryDateTime($expiry);
@@ -548,6 +579,17 @@ class TokenExchangeGrant extends AbstractGrant
             $accessToken->setActor($actor);
         }
 
+        if ($mayAct !== null) {
+            if (!$accessToken instanceof MayActTokenInterface) {
+                throw $this->misconfigured(
+                    'The access token entity must implement ' . MayActTokenInterface::class
+                    . ' to keep the `may_act` claim of the subject token'
+                );
+            }
+
+            $accessToken->setMayAct($mayAct);
+        }
+
         if ($resources !== []) {
             if (!$accessToken instanceof ResourceRestrictedTokenInterface) {
                 throw $this->misconfigured(
@@ -559,18 +601,38 @@ class TokenExchangeGrant extends AbstractGrant
             $accessToken->setResources($resources);
         }
 
-        $this->restrictions = null;
+        // Before the token is stored
+        $this->assertRestrictionsApplied($accessToken, $this->restrictions);
     }
 
     /**
      * Otherwise the token would outlive the subject token, hide the actor or be valid for every resource.
      *
+     * A value that is not part of this exchange is an error too, because it might belong to another one.
+     *
+     * @param Restrictions $restrictions
+     *
      * @throws OAuthServerException
      */
-    private function assertRestrictionsApplied(): void
+    private function assertRestrictionsApplied(AccessTokenEntityInterface $accessToken, array $restrictions): void
     {
-        if ($this->restrictions !== null) {
-            throw $this->misconfigured('An override of issueAccessToken() must call prepareAccessToken()');
+        ['expiry' => $expiry, 'actor' => $actor, 'mayAct' => $mayAct, 'resources' => $resources] = $restrictions;
+
+        $issuedActor = $accessToken instanceof DelegatedTokenInterface ? $accessToken->getActor() : null;
+        $issuedMayAct = $accessToken instanceof MayActTokenInterface ? $accessToken->getMayAct() : null;
+        $issuedResources = $accessToken instanceof ResourceRestrictedTokenInterface ? $accessToken->getResources() : [];
+
+        if (
+            ($expiry !== null && $accessToken->getExpiryDateTime()->getTimestamp() > $expiry->getTimestamp())
+            || $issuedActor?->toClaim() !== $actor?->toClaim()
+            || $issuedMayAct !== $mayAct
+            || ($issuedResources === [] && $resources !== [])
+            || array_diff($issuedResources, $resources) !== []
+        ) {
+            throw $this->misconfigured(
+                'The access token does not have the expiry date, actor, `may_act` and resources of this exchange. An'
+                . ' override of issueAccessToken() must call prepareAccessToken(), and nothing else may set them'
+            );
         }
     }
 

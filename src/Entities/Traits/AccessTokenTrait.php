@@ -22,6 +22,7 @@ use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\JwtKey;
@@ -109,6 +110,11 @@ trait AccessTokenTrait
         // RFC 8693, section 4.1
         if ($this instanceof DelegatedTokenInterface && $this->getActor() !== null) {
             $builder = $builder->withClaim('act', $this->getActor()->toClaim());
+        }
+
+        // RFC 8693, section 4.4
+        if ($this instanceof MayActTokenInterface && $this->getMayAct() !== null) {
+            $builder = $builder->withClaim('may_act', $this->getMayAct());
         }
 
         return $this->withJwtBuilder($builder)

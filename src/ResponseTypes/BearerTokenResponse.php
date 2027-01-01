@@ -41,7 +41,11 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
      */
     private ?array $grantedResources = null;
 
-    private ?string $issuedTokenType = null;
+    /**
+     * The `issued_token_type` of a token exchange. A subclass that builds its own response must add it and the scope, if
+     * it is not null (RFC 8693, section 2.2.1).
+     */
+    protected ?string $issuedTokenType = null;
 
     /**
      * {@inheritdoc}

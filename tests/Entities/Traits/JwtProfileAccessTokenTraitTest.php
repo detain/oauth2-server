@@ -9,6 +9,8 @@ use DateTimeImmutable;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationValidators\JwtProfileTokenValidator;
 use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
+use League\OAuth2\Server\Entities\Traits\MayActTokenTrait;
 use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\ResourceServer;
 use LeagueTests\Stubs\AccessTokenEntity;
@@ -324,5 +326,25 @@ class JwtProfileAccessTokenTraitTest extends TestCase
             (array) json_decode((string) base64_decode(strtr($header, '-_', '+/'), true), true),
             (array) json_decode((string) base64_decode(strtr($claims, '-_', '+/'), true), true),
         ];
+    }
+
+    public function testMayActCannotBeReplacedByAnExtraClaim(): void
+    {
+        $token = new class () extends JwtProfileAccessTokenEntity implements MayActTokenInterface {
+            use MayActTokenTrait;
+        };
+        $this->configure($token);
+        $token->extraClaims = ['may_act' => ['sub' => 'other']];
+
+        // The application may set it if nothing was carried over from a subject token
+        self::assertSame(['sub' => 'other'], $this->decode($token->toString())[1]['may_act']);
+
+        $token->setMayAct(['sub' => 'agent']);
+        $token->extraClaims = [];
+        self::assertSame(['sub' => 'agent'], $this->decode($token->toString())[1]['may_act']);
+
+        $token->extraClaims = ['may_act' => ['sub' => 'other']];
+        $this->expectException(LogicException::class);
+        $token->toString();
     }
 }

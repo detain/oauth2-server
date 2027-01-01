@@ -13,11 +13,14 @@ use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
+use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Entities\Traits\AuthenticationContextAwareTrait;
 use League\OAuth2\Server\Entities\Traits\DelegatedTokenTrait;
 use League\OAuth2\Server\Entities\Traits\EntityTrait;
 use League\OAuth2\Server\Entities\Traits\JwtProfileAccessTokenTrait;
+use League\OAuth2\Server\Entities\Traits\MayActTokenTrait;
 use League\OAuth2\Server\Entities\Traits\ResourceRestrictedTokenTrait;
 use League\OAuth2\Server\Entities\Traits\TokenEntityTrait;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -33,9 +36,11 @@ use League\OAuth2\Server\TokenExchange\TokenExchangeApproval;
 use League\OAuth2\Server\TokenExchange\TokenType;
 use League\OAuth2\Server\TokenServer;
 use LeagueTests\Stubs\ClientEntity;
+use LeagueTests\Stubs\DPoPClientEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\TokenExchangePolicy;
 use LeagueTests\TokenExchange\JwtFactory;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 
 use function array_map;
@@ -50,9 +55,11 @@ class TokenExchangeIntegrationTest extends TestCase
 
     private const PUBLIC_KEY = 'file://' . __DIR__ . '/Stubs/public.key';
 
+    private bool $clientRequiresDPoP = false;
+
     private function getClientRepository(): ClientRepositoryInterface
     {
-        $client = new ClientEntity();
+        $client = $this->clientRequiresDPoP ? new DPoPClientEntity() : new ClientEntity();
         $client->setIdentifier('gateway');
         $client->setConfidential();
 
@@ -68,11 +75,12 @@ class TokenExchangeIntegrationTest extends TestCase
         $repository = $this->createMock(AccessTokenRepositoryInterface::class);
         $repository->method('getNewToken')->willReturnCallback(
             static function (ClientEntityInterface $client, array $scopes, ?string $userIdentifier): AccessTokenEntityInterface {
-                $token = new class () implements AccessTokenEntityInterface, AuthenticationContextAwareInterface, DelegatedTokenInterface, ResourceRestrictedTokenInterface {
+                $token = new class () implements AccessTokenEntityInterface, AuthenticationContextAwareInterface, DelegatedTokenInterface, MayActTokenInterface, ResourceRestrictedTokenInterface {
                     use AuthenticationContextAwareTrait;
                     use DelegatedTokenTrait;
                     use EntityTrait;
                     use JwtProfileAccessTokenTrait;
+                    use MayActTokenTrait;
                     use ResourceRestrictedTokenTrait;
                     use TokenEntityTrait;
                 };
@@ -92,7 +100,10 @@ class TokenExchangeIntegrationTest extends TestCase
         return $repository;
     }
 
-    private function createServer(): AuthorizationServer
+    /**
+     * @param class-string<TokenExchangeGrant> $grantClass
+     */
+    private function createServer(string $grantClass = TokenExchangeGrant::class): AuthorizationServer
     {
         $scope = new ScopeEntity();
         $scope->setIdentifier('read');
@@ -101,7 +112,7 @@ class TokenExchangeIntegrationTest extends TestCase
         $scopes->method('getScopeEntityByIdentifier')->willReturn($scope);
         $scopes->method('finalizeScopes')->willReturnArgument(0);
 
-        $grant = new TokenExchangeGrant(
+        $grant = new $grantClass(
             new TokenExchangePolicy(static fn () => TokenExchangeApproval::delegation()->withResources([self::API]))
         );
         $grant->enableSubjectTokenType(
@@ -136,6 +147,7 @@ class TokenExchangeIntegrationTest extends TestCase
                     'scopes' => null,
                     'acr' => 'mfa',
                     'auth_time' => 1700000000,
+                    'may_act' => ['client_id' => 'gateway'],
                 ],
                 ['typ' => 'at+jwt']
             ),
@@ -178,6 +190,7 @@ class TokenExchangeIntegrationTest extends TestCase
 
         self::assertTrue($claims['active']);
         self::assertSame(['sub' => 'gateway', 'client_id' => 'gateway'], $claims['act']);
+        self::assertSame(['client_id' => 'gateway'], $claims['may_act']);
     }
 
     public function testResourceListenerCanRefuse(): void
@@ -195,5 +208,32 @@ class TokenExchangeIntegrationTest extends TestCase
         $this->expectExceptionCode(16);
 
         $server->respondToAccessTokenRequest(self::createRequest(), new Response());
+    }
+
+    public function testClientThatMustUseDPoP(): void
+    {
+        $this->clientRequiresDPoP = true;
+        $override = new class (new TokenExchangePolicy(static fn () => null)) extends TokenExchangeGrant {
+            /**
+             * @param ScopeEntityInterface[] $scopes
+             */
+            protected function issueAccessToken(
+                DateInterval $accessTokenTTL,
+                ClientEntityInterface $client,
+                string|null $userIdentifier,
+                array $scopes = []
+            ): AccessTokenEntityInterface {
+                throw new LogicException('The requirement must be checked before');
+            }
+        };
+
+        foreach ([TokenExchangeGrant::class, $override::class] as $grantClass) {
+            try {
+                $this->createServer($grantClass)->respondToAccessTokenRequest(self::createRequest(), new Response());
+                self::fail('The client must send a DPoP proof');
+            } catch (OAuthServerException $exception) {
+                self::assertSame('invalid_dpop_proof', $exception->getErrorType());
+            }
+        }
     }
 }

@@ -22,6 +22,7 @@ use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\DelegatedTokenInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
+use League\OAuth2\Server\Entities\MayActTokenInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\JwtKey;
@@ -166,9 +167,17 @@ trait JwtProfileAccessTokenTrait
             $builder = $builder->withClaim('act', $this->getActor()->toClaim());
         }
 
+        $mayActClaim = [];
+
+        // RFC 8693, section 4.4
+        if ($this instanceof MayActTokenInterface && $this->getMayAct() !== null) {
+            $mayActClaim = ['may_act'];
+            $builder = $builder->withClaim('may_act', $this->getMayAct());
+        }
+
         foreach ($this->getExtraClaims() as $name => $value) {
-            // The application may set "acr" and "auth_time" itself, but not replace what was carried over from the login
-            if (in_array($name, [...RegisteredClaims::ALL, 'act', 'client_id', 'scope', ...$confirmationClaim, ...array_keys($authenticationClaims)], true)) {
+            // The application may set "acr", "auth_time" and "may_act" itself, but not replace what was carried over
+            if (in_array($name, [...RegisteredClaims::ALL, 'act', 'client_id', 'scope', ...$confirmationClaim, ...$mayActClaim, ...array_keys($authenticationClaims)], true)) {
                 throw new LogicException(sprintf('The "%s" claim cannot be set as an extra claim', $name));
             }
 
