@@ -69,6 +69,8 @@ Depending on the token there are more attributes:
 * `oauth_actor` - who acts for the user, after a [token exchange](/authorization-server/token-exchange-grant/#delegation-and-impersonation)
 * `oauth_dpop_jkt` - the key that the token is bound to, if [DPoP](/authorization-server/dpop/) is enabled
 
+If the token does not have such a value, the validator also removes an attribute with this name that the request had before. So you can rely on them.
+
 ## Errors in your handlers
 
 The middleware only handles errors of the token validation. It does not catch exceptions of your handler, not even an `OAuthServerException`. If a handler checks scopes or the [authentication of the user](/authorization-server/step-up-authentication/), it has to return the error response itself:
@@ -113,7 +115,7 @@ If many handlers do this, throw the exceptions there and put the `try` block int
 
 ## Other JWTs
 
-The validator rejects JWTs without a `jti` or `scopes` claim, such as ID tokens that were signed with the same key. The default access tokens always have both, even without any scope. If you create access tokens in another way, make sure that yours do too.
+The validator rejects JWTs without a `jti`, `scopes` or `aud` claim, such as ID tokens that were signed with the same key. The default access tokens always have all of them, even without any scope. If you create access tokens in another way, make sure that yours do too, and that `jti` is a string.
 
 ## Accept only tokens for this API
 
@@ -140,7 +142,7 @@ Call `setBearerChallenge()` to send a `WWW-Authenticate: Bearer` header with eve
 
 ## Accept tokens that are bound to a key
 
-A token that is bound to a [DPoP](/authorization-server/dpop/#resource-server) key is rejected until you call `enableDPoP()`, because the server can't check that the client has the key.
+A token that is bound to a [DPoP](/authorization-server/dpop/#resource-server) key is rejected until you call `enableDPoP()`, because the server can't check that the client has the key. Tokens that are bound to something else, such as a TLS client certificate, are always rejected, unless you check that yourself and say so with [`setOtherConfirmationMethods()`](/authorization-server/dpop/#tokens-that-are-bound-to-something-else) on the validator.
 
 ## Validate JWT profile access tokens
 

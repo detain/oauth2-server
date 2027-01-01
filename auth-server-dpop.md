@@ -50,7 +50,7 @@ class DPoPProofRepository implements DPoPProofRepositoryInterface
 * All servers behind the same URI have to share the storage.
 * If the storage is not available, throw an exception. Returning `true` would allow replays.
 * The identifier is a hash of 43 characters. Upper and lower case are different, so use a binary collation.
-* Rows can be deleted after `$expiresAt`, but not earlier. Don't use a cache that evicts entries when it is full.
+* Rows can be deleted after `$expiresAt`, but not earlier. That is a minute after the proof gets too old, so the clock of the storage may be ahead by up to a minute. Don't use a cache that evicts entries when it is full.
 
 ## Authorization server
 
@@ -184,7 +184,9 @@ Use a random secret, and a different one for the authorization server and for ea
 * `$resourceServer->enableDPoP($proofValidator, required: true)` refuses Bearer tokens.
 * To require it from some clients only, implement `League\OAuth2\Server\Entities\DPoPClientEntityInterface` on the client entity. If `hasDPoPBoundAccessTokens()` returns `true`, the client never gets a token without a proof.
 
-The implicit grant has no token request, so it can't issue bound tokens. It is refused for clients that have to use DPoP.
+A grant of your own that does not support DPoP is refused if DPoP is required, see [Custom grants and responses](#custom-grants-and-responses).
+
+The implicit grant has no token request, so it can't issue bound tokens. It refuses authorization requests with `dpop_jkt`, and it is refused for clients that have to use DPoP. If all clients have to, which `$server->requiresDPoP()` tells, the [server metadata](/authorization-server/metadata/#what-is-derived-from-the-server) does not list it.
 
 ## Opaque tokens and custom validators
 
@@ -229,16 +231,35 @@ class OpaqueTokenValidator implements AuthorizationValidatorInterface
 }
 ~~~
 
-The second argument is the `cnf` claim of the token, or the `cnf` member of an [introspection](/authorization-server/token-revocation-and-introspection/) response. Call the method for every token, also with `null`. If you forget it, a resource server with DPoP enabled throws a `LogicException` and does not accept the token. A resource server **without** DPoP can't notice it, and accepts a bound token like any other.
+The second argument of `check()` is the `cnf` claim of the token, or the `cnf` member of an [introspection](/authorization-server/token-revocation-and-introspection/) response. Call the method for every token, also with `null`. If you forget it, a resource server with DPoP enabled throws a `LogicException` and does not accept the token. A resource server **without** DPoP can't notice it, and accepts a bound token like any other.
 
 An entity that creates its own JWT has to add the `cnf` claim itself.
+
+### Tokens that are bound to something else
+
+Tokens with any other member in `cnf` than `jkt` are rejected, with and without DPoP, because nobody would notice if the binding was not checked. If you check one yourself, such as `x5t#S256` for mutual TLS, name it on the validator with `setOtherConfirmationMethods(['x5t#S256'])`. `BearerTokenValidator` and `JwtProfileTokenValidator` have that method. In a validator of your own, pass the list as the third argument of `DPoPTokenBinding::check()`.
+
+## Custom grants and responses
+
+[Custom grants](/authorization-server/custom-grants/) that extend `AbstractGrant` and issue their tokens with its methods support DPoP. Some things are up to you:
+
+* If the grant uses something up, call `assertTokenCanBeIssued()` right before that. It is the last check, because it uses up the proof.
+* If a grant builds its own authorization code, add `...$this->getAuthCodeBinding($authorizationRequest)` to the payload.
+* If a subclass of `BearerTokenResponse` builds its own refresh token payload, add `...$this->getRefreshTokenBinding()`. If it builds its own response, use `$this->getTokenType()` for `token_type`.
+
+If you forget one of the last two, a `LogicException` is thrown, and no token is sent without the binding. **The library can't notice a lost binding in these cases:**
+
+* Your codes or refresh tokens are not encrypted and decrypted with the inherited `encrypt()` and `decrypt()`, for example because they are random strings, or the payload has no `auth_code_id` or `refresh_token_id`.
+* A response type that does not extend `BearerTokenResponse` issues a refresh token that is not bound. If the grant has no `DPoPGrantTypeInterface` either, you also have to check `hasDPoPBoundAccessTokens()` of the client yourself.
+* The body of the response can't be read back, so a wrong `token_type` is not seen.
+* Your application creates a new authorization request between `validateAuthorizationRequest()` and `completeAuthorizationRequest()`, and does not copy the key with `setDPoPKeyThumbprint()`.
+* A grant without `DPoPGrantTypeInterface` does not set the client on the authorization request. The authorization endpoint then can't tell that the client has to use DPoP.
 
 ## What can go wrong
 
 * Without `enableDPoP()` the authorization server ignores the `DPoP` header and `dpop_jkt`, and issues Bearer tokens.
 * If a client sends a proof and the access token entity does not implement `DPoPBoundTokenInterface`, a `LogicException` is thrown. The same goes for a custom response type without `DPoPResponseTypeInterface`, and for a custom grant that does not extend `AbstractGrant` and lacks `DPoPGrantTypeInterface`.
-* A subclass of `BearerTokenResponse` that builds its own refresh token payload has to add `...$this->getRefreshTokenBinding()`. Otherwise the refresh token is not bound.
 * Bound codes and refresh tokens stay bound if you disable DPoP. Clients then have to start over.
-* The proof of a token request is stored before the client is authenticated. [Limit the rate](/security-hardening/#rate-limiting) of the token endpoint.
+* A proof is only used up when the client is authenticated and the rest of the request is valid. So a request that failed for another reason does not fill your storage.
 * A client that runs in a browser can only read the `DPoP-Nonce` and `WWW-Authenticate` headers if your CORS configuration exposes them.
 * A request with more than one `Authorization` header is refused once DPoP is enabled on the resource server.

@@ -34,8 +34,8 @@ A client has to use exactly one method:
 
 * No secret, or an empty one, from a confidential client is refused with `invalid_client` (HTTP 401). `validateClient()` is not called then.
 * A Basic header together with a `client_secret` in the body is refused with `invalid_request`, even if both are right.
-* A Basic header together with the same `client_id` in the body is fine. Another `client_id` is refused with `invalid_request`.
-* A Basic header that can't be decoded or has no user name is refused with `invalid_client`, also if the body has valid credentials.
+* A Basic header together with the same `client_id` in the body is fine. Another `client_id` is refused with `invalid_request`. So is a form-encoded identifier in the header if its encoded form is the identifier of another client.
+* A Basic header that can't be decoded, is empty or has no user name is refused with `invalid_client`, also if the body has valid credentials. The same goes for a second `Authorization` header next to a Basic header. **This includes a Basic header that is meant for a proxy or web server in front of your application**, see the [upgrade guide](/upgrade-guide/#client-authentication).
 * Other schemes, such as `Authorization: Bearer`, are not client authentication. They only matter if the body has no `client_id`, and then the request is refused with `invalid_client`.
 
 The library does not form-decode the Basic credentials, although RFC 6749 tells clients to encode them. So give out secrets that only consist of letters and digits. A client identifier with a colon, such as a URL, can't be used with Basic.
@@ -78,7 +78,7 @@ class ClientAssertionRepository implements ClientAssertionRepositoryInterface
 }
 ~~~
 
-The rules are the same as for [DPoP proofs](/authorization-server/dpop/#remembering-used-proofs): one atomic operation, shared by all servers, a binary collation, and an exception if the storage fails.
+The rules are the same as for [DPoP proofs](/authorization-server/dpop/#remembering-used-proofs): one atomic operation, shared by all servers, a binary collation, an exception if the storage fails, and rows are kept until `$expiresAt`.
 
 ### 2. Return the public keys of the client
 
@@ -166,9 +166,10 @@ The JWT has these claims:
 
 ## What can go wrong
 
-* All problems with an assertion give `invalid_client`. The reason is in `hint`, and the event `client.authentication.failed` is emitted.
+* All problems with an assertion give the same `invalid_client` error, so that nobody can find out which clients exist. The event `client.authentication.failed` is emitted. **The reason is the message of the previous exception**, `$exception->getPrevious()?->getMessage()`. Log it, or the developers of a client have nothing to go by. It never contains anything from the request.
 * An assertion is never ignored. A request with `client_assertion` is refused if it also has a secret or a Basic header, if the client is not registered for assertions, or if no validator is set.
 * The client has to create a new assertion for every request, also when it repeats one.
 * The authorization endpoint does not authenticate clients. With [pushed authorization requests](/authorization-server/pushed-authorization-requests/) they are authenticated before the user gets there.
 * A grant that does not extend `AbstractGrant` has to implement `ClientAssertionAwareInterface`, or setting the validator throws a `LogicException`. The same goes for a custom handler of the token server. If your grant overrides `validateClient()`, it has to call `validateClientAssertion()` and `assertNoClientAssertionRequired()`.
+* A grant that checks the secret itself and gets the client from `getClientEntityOrFail()` refuses clients that are registered for assertions. To support them, call `validateClient()` instead. If it gets the client directly from the repository, it has to call `assertNoClientAssertionRequired()`, or **a secret would still be accepted for these clients**.
 * `client_secret_jwt` and TLS client certificates are not supported.
