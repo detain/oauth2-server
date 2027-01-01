@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
 - A scope that is repeated in a request is looked up only once
 - A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it
+- The token endpoint answers `access_denied` with the status code 400 instead of 401 if the user denied the request of a device, as RFC 8628 section 3.5 and RFC 6749 section 5.2 require. The error code is the same, and `OAuthServerException::accessDenied()` still has 401
 - Require `lcobucci/jwt` 5.6.3, or 5.7.1. Versions before 5.6.2 raise a `TypeError` for some malformed tokens and ECDSA signatures, and 5.7.0 and versions before 5.6.3 accept tokens with a critical header extension that they don't support (Issue #1291)
 - If the file of the public key also has an encrypted private key, OpenSSL no longer asks for the pass phrase on the terminal when an access token is verified (Issue #1291)
 - Private keys are no longer included in stack traces, PHP warnings or file system lookups if `CryptKey` cannot read them, and OpenSSL no longer asks for a pass phrase on the terminal if the one of an encrypted private key is wrong or missing. If the same file has a public key or certificate, that is used (Issue #740)

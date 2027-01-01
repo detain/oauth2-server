@@ -947,9 +947,16 @@ class DeviceCodeGrantTest extends TestCase
 
         $responseType = new StubResponseType();
 
-        $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(9);
+        try {
+            $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
+            self::fail('The request was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame(9, $exception->getCode());
+            self::assertSame('access_denied', $exception->getErrorType());
+            // RFC 8628, section 3.5, and RFC 6749, section 5.2
+            self::assertSame(400, $exception->getHttpStatusCode());
+        }
 
-        $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
+        self::assertSame(401, OAuthServerException::accessDenied()->getHttpStatusCode());
     }
 }

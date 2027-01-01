@@ -171,7 +171,14 @@ class DeviceCodeGrant extends AbstractGrant
         }
 
         if ($deviceCodeEntity->getUserApproved() === false) {
-            throw OAuthServerException::accessDenied();
+            // RFC 8628, section 3.5, refers to RFC 6749, section 5.2, which has the status code 400. accessDenied() has 401,
+            // which is right for resource servers.
+            throw new OAuthServerException(
+                'The resource owner or authorization server denied the request.',
+                9,
+                'access_denied',
+                400
+            );
         }
 
         // Finalize the requested scopes
