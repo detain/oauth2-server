@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthorizationServer::requirePushedAuthorizationRequests()` and `PushedAuthorizationRequestClientInterface` to refuse authorization requests that were not pushed, for all clients or per client
 - `OAuthServerException::invalidRequestUri()` and `OAuthServerException::unsupportedResponseType()`
 - Token exchange (RFC 8693) with the `TokenExchangeGrant`. The application decides with a `TokenExchangePolicyInterface` which tokens can be exchanged
-- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged
+- `IssuedAccessTokenValidator` and the `TokenValidatorInterface` to validate the tokens that are exchanged. The validator can be limited to one issuer
 - Optional `DelegatedTokenInterface` and `DelegatedTokenTrait` for access token entities, which add the `act` claim to access tokens. `BearerTokenValidator` passes the claim on as the `oauth_actor` request attribute
 - Opt-in support for DPoP (RFC 9449), which binds tokens to a key of the client: `AuthorizationServer::enableDPoP()` and `ResourceServer::enableDPoP()`, both with a `DPoPProofValidator`
 - `DPoPProofRepositoryInterface`, which protects DPoP proofs against replay, and the optional `DPoPNonceRepositoryInterface` for server-provided nonces
