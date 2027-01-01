@@ -7,9 +7,26 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Issuer identification with the `iss` authorization response parameter, RFC 9207: `AbstractAuthorizeGrant::setIssuer()` (upstream PR #1531)
+- A PSR-20 clock can be injected into the grants with `AbstractGrant::setClock()` (upstream PR #1538)
+- `AccessTokenTrait::withJwtBuilder()` and `BearerTokenValidator::withValidatedRequest()` to add and read custom JWT claims (upstream PR #1328)
+
 ### Changed
 
-- Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods (PR #1537)
+- Refresh tokens now keep their original scopes when a client requests fewer scopes for the access token. `RefreshTokenEntityInterface` has new `setScopeIdentifiers()` and `getScopeIdentifiers()` methods; `RefreshTokenTrait` implements both (upstream PR #1537)
+- Authorization requests that no grant can handle now return `unsupported_response_type` (code 15) instead of `unsupported_grant_type`, and a missing `client_id` returns `invalid_request` (upstream PR #1534)
+
+### Fixed
+
+- The authorization code revocation check now runs after the client, redirect URI and PKCE checks, so an invalid request cannot use up a code (upstream PR #1536)
+- Confidential clients must authenticate on the device authorization endpoint (upstream PR #1525)
+- A refresh token with a malformed payload, such as an authorization code, returns `invalid_grant` instead of a `TypeError` (upstream PR #1526)
+- Repository exceptions are no longer reported as authorization code decryption errors (upstream PR #1533)
+- Spaces at the start and end of `password` and `state` are preserved (upstream PR #1535)
+- PKCE errors in authorization requests are returned to the redirect URI (upstream PR #1472)
+- Access token responses now include the `scope` parameter, which RFC 6749 section 5.1 requires when the issued scope differs from the requested scope
 
 ## [9.5.0] - 2026-11-20
 
