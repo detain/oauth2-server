@@ -23,7 +23,7 @@ Refresh tokens now keep their original scopes when a client requests fewer scope
 
 ### The `resource` parameter
 
-Requests with a `resource` parameter ([RFC 8707](https://tools.ietf.org/html/rfc8707)) used to be handled as if the parameter was not there. Now the access token is bound to the resource, which needs an access token entity that implements `ResourceRestrictedTokenInterface`. **If yours does not, such a request fails with a `LogicException`.** Some clients, such as MCP clients, always send the parameter, so add the interface when you upgrade:
+Requests with a `resource` parameter ([RFC 8707](https://tools.ietf.org/html/rfc8707)) used to be handled as if the parameter was not there. Now the access token is bound to the resource, which needs an access token entity that implements `ResourceRestrictedTokenInterface`. **If yours does not, such a request fails with a `LogicException`**, in the authorization code grant already before the user is asked for consent. Some clients, such as MCP clients, always send the parameter, so add the interface when you upgrade:
 
 ```patch
 - class AccessTokenEntity implements AccessTokenEntityInterface
@@ -34,7 +34,21 @@ Requests with a `resource` parameter ([RFC 8707](https://tools.ietf.org/html/rfc
   }
 ```
 
-Every well-formed URI is accepted as a resource until you add a listener. See [Resource indicators](/authorization-server/resource-indicators/), also for custom response types.
+Every well-formed URI is accepted as a resource until you add a listener. See [Resource indicators](/authorization-server/resource-indicators/), also for custom response types and for grants that override `issueAccessToken()`.
+
+`getNewToken()` of the access token repository is called one more time for requests with resources. It must not store anything.
+
+### Access Token Validation
+
+`BearerTokenValidator` now rejects JWTs without a `jti` or `scopes` claim, such as ID tokens that were signed with the same key. The access tokens of `AccessTokenTrait` have both. If your access token entity creates the JWT itself, make sure that they are there.
+
+It also rejects [JWT profile access tokens](/authorization-server/jwt-access-tokens/), which need `JwtProfileTokenValidator`.
+
+### Device Code Grant
+
+- Confidential clients have to authenticate on the device authorization endpoint.
+- `completeDeviceAuthorizationRequest()` throws an `OAuthServerException` if the code is expired, revoked or already completed by another user. Previously it accepted them.
+- `persistDeviceCode()` is called when a client polls for a pending code, as before. Check that yours does not overwrite a decision that the user made in the meantime, see [Security hardening](/security-hardening/#device-codes).
 
 ### Errors of the Authorization Endpoint
 
@@ -42,10 +56,15 @@ If no grant can handle the `response_type` of an authorization request, the erro
 
 PKCE errors in authorization requests, such as a missing code challenge, now have the redirect URI of the client, so `generateHttpResponse()` redirects the user back to the client. Previously it returned a 400 response.
 
+### Dependencies
+
+`lcobucci/jwt` 5.6.3 or higher is required.
+
 ### Other Changes to Existing Behaviour
 
 - Token responses include a `scope` parameter if the access token has scopes.
-- Confidential clients have to authenticate on the device authorization endpoint.
+- Errors of the implicit grant are always added to the fragment of the redirect URI, also if you call `generateHttpResponse()` without `$useFragment`.
+- A scope that is repeated in a request is looked up once, and passed to `finalizeScopes()` once.
 - `isAuthCodeRevoked()` is called after the client, the redirect URI and the code verifier have been checked. Previously it was called before.
 - Spaces at the start and end of the `password` and `state` parameters are preserved.
 - A refresh token with a malformed payload is refused with `invalid_grant`. Previously it caused a `TypeError`.
