@@ -98,7 +98,7 @@ class AuthorizationRequest implements AuthorizationRequestInterface, Authenticat
      *
      * @var non-empty-string|null
      */
-    protected ?string $dpopKeyThumbprint = null;
+    private ?string $dpopKeyThumbprint = null;
 
     public function getGrantTypeId(): string
     {
