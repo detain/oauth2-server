@@ -24,7 +24,7 @@ the subject of the bearer token.
 
 ## Example schema
 
-This is an example for MySQL. Nothing in the library depends on these names, but the examples in this documentation use them. The last three tables are only needed for features in the unreleased version of this fork.
+This is an example for MySQL. Nothing in the library depends on these names, but the examples in this documentation use them. Clients, scopes and users are not included, because most applications already have them. The tables from `dpop_proofs` on are only needed for features in the unreleased version of this fork.
 
 ~~~ sql
 CREATE TABLE auth_codes (
@@ -84,12 +84,39 @@ CREATE TABLE pushed_authorization_requests (
     payload MEDIUMTEXT NOT NULL,
     keep_until BIGINT NOT NULL
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+
+CREATE TABLE revoked_authorizations (
+    id VARCHAR(100) NOT NULL PRIMARY KEY,
+    expires_at BIGINT NOT NULL
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+
+-- To find the tokens that belong together
+CREATE INDEX access_tokens_authorization ON access_tokens (authorization_id);
+CREATE INDEX refresh_tokens_authorization ON refresh_tokens (authorization_id);
+CREATE INDEX refresh_tokens_access_token ON refresh_tokens (access_token_id);
+
+-- To revoke everything of a user, or of a client
+CREATE INDEX access_tokens_user ON access_tokens (user_id, client_id);
+CREATE INDEX access_tokens_client ON access_tokens (client_id);
+CREATE INDEX refresh_tokens_user ON refresh_tokens (user_id, client_id);
+CREATE INDEX refresh_tokens_client ON refresh_tokens (client_id);
+
+-- To delete expired rows
+CREATE INDEX auth_codes_expiry ON auth_codes (expires_at);
+CREATE INDEX access_tokens_expiry ON access_tokens (expires_at);
+CREATE INDEX refresh_tokens_expiry ON refresh_tokens (expires_at);
+CREATE INDEX device_codes_expiry ON device_codes (expires_at);
+CREATE INDEX dpop_proofs_expiry ON dpop_proofs (expires_at);
+CREATE INDEX client_assertions_expiry ON client_assertions (expires_at);
+CREATE INDEX pushed_requests_expiry ON pushed_authorization_requests (keep_until);
+CREATE INDEX revoked_authorizations_expiry ON revoked_authorizations (expires_at);
 ~~~
 
-* **Use a binary collation** for identifiers and scopes, such as `utf8mb4_bin`. Many default collations treat `read`, `READ` and `réad` as equal.
-* The dates are Unix timestamps. Add an index on `expires_at` and `keep_until`, and delete expired rows regularly.
+* **Use a binary collation** for identifiers and scopes, such as `utf8mb4_bin`. Many default collations of MySQL treat `read`, `READ` and `réad` as equal.
+* **For SQLite**, leave out `DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`. **For PostgreSQL**, do the same, and replace `TINYINT` with `SMALLINT` and `MEDIUMTEXT` with `TEXT`. Both compare text exactly by default. The other statements in this documentation work with all three.
+* The dates are Unix timestamps. Delete expired rows regularly. In MySQL, do it in small batches, for example with `LIMIT 1000`, because new rows may have to wait for a long `DELETE`.
+* Keep the indexes. Without them, MySQL reads and locks the whole table to revoke the tokens of one authorization, and other clients have to wait.
 * `id` has room for the default identifiers of 80 characters, see [Custom token identifiers](/authorization-server/custom-token-identifier-generator/).
-* To revoke everything of a client or a user, you also need an index on `client_id` and `user_id`.
 
 ## Using something up
 
@@ -111,16 +138,40 @@ For the two `INSERT` statements, a violation of the primary key means that the v
 If a code or refresh token is [used twice](/security-hardening/#reuse-events), you should revoke all tokens of the same authorization. `authorization_id` makes that possible without logging the user out of other sessions. The library does not pass it to your repositories directly, but you can find it out:
 
 * **When a code is exchanged**, `finalizeScopes()` of the scope repository gets the identifier of the code as its last argument. Use it as the `authorization_id` of the access token that is stored next.
-* **When a token is refreshed**, `revokeAccessToken()` is called with the identifier of the previous access token before the new one is stored. Copy its `authorization_id`. This needs the row of the old access token, so keep access tokens as long as their refresh tokens.
+* **When a token is refreshed**, `revokeAccessToken()` is called with the identifier of the previous access token before the new one is stored. Look it up with `SELECT authorization_id FROM refresh_tokens WHERE access_token_id = ?`. Don't use the table `access_tokens` for that: the old access token has often expired by then, and its row may be deleted.
+* **Without a code**, for example in the device code grant, use the identifier of the new access token itself.
 * **For a refresh token**, copy it from the access token, `$refreshToken->getAccessToken()->getIdentifier()`.
 
-Only keep such a value for the current request. In a process that handles several requests, it must not end up in the next one.
+Only keep such a value for the current request. In a process that handles several requests, it must not end up in the next one. `finalizeScopes()` is called first in every request that issues a token, so set the value each time there, also if `$authCodeId` is `null`.
+
+### Revoking an authorization
+
+Another request may be storing new tokens at the same moment. So first write down that the authorization is revoked, and then revoke the tokens. This is for the listener of the [reuse events](/security-hardening/#reuse-events), in this order:
+
+| Step | Statement |
+| --- | --- |
+| Find the authorization | For a code, it is `getAuthCodeId()` of the event. For a refresh token, `SELECT authorization_id FROM refresh_tokens WHERE id = ?` with `getRefreshTokenId()` |
+| Write it down | `INSERT INTO revoked_authorizations (id, expires_at) VALUES (?, ?)` |
+| Revoke the access tokens | `UPDATE access_tokens SET revoked = 1 WHERE authorization_id = ?` |
+| Revoke the refresh tokens | `UPDATE refresh_tokens SET revoked = 1 WHERE authorization_id = ?` |
+
+If the `INSERT` violates the primary key, the authorization was revoked before. Go on with the other statements then. Keep the row as long as a refresh token lives.
+
+`persistNewAccessToken()` and `persistNewRefreshToken()` check this **after** they have stored the token:
+
+| Step | Statement |
+| --- | --- |
+| Was it revoked? | `SELECT id FROM revoked_authorizations WHERE id = ?` |
+| If there is a row | `UPDATE access_tokens SET revoked = 1 WHERE id = ?`, or the same for `refresh_tokens` |
+
+Whichever request is first, one of the two revokes the token. This needs each statement to be committed right away, so don't run them in a transaction.
 
 ## What the rows are worth
 
 Somebody who can read the tables can't use the identifiers of authorization codes, refresh tokens and default access tokens. The client gets them in encrypted or signed form, which needs your keys.
 
-There are two exceptions:
+There are three exceptions:
 
 * **Opaque access tokens.** If the client gets the identifier itself, store only a hash of it, such as `hash('sha256', $token)`.
+* **Pushed authorization requests.** `reference` is the secret part of the `request_uri`, and `payload` can be read. It has all parameters of the request, such as `state` and `login_hint`. Delete the rows as soon as `keep_until` has passed.
 * **Device codes.** The client gets the identifier as it is, so a row that is not yet used or expired is a credential. Keep them short-lived, see [Device code grant](/authorization-server/device-code-grant/#what-can-go-wrong).

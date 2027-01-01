@@ -79,7 +79,7 @@ class RefreshTokenRepository implements RefreshTokenRepositoryInterface, Refresh
 ~~~
 
 * It has to be a single statement, not a `SELECT` followed by an `UPDATE`, and it has to be committed right away.
-* The codes and tokens have to be in the table, so `persistNewAuthCode()` and `persistNewRefreshToken()` have to store them.
+* **The codes and tokens have to be in the table**, so `persistNewAuthCode()` and `persistNewRefreshToken()` have to store them. This also holds without `claimAuthCode()` and `claimRefreshToken()`: a code that is not recorded as used can be used again until it expires.
 * After a claim, `isAuthCodeRevoked()` or `isRefreshTokenRevoked()` has to return `true`.
 * The claim is made when the rest of the request has been validated, so an invalid request can't use up a code. If issuing the tokens fails after the claim, the client has to start again.
 * If the claim returns `false`, the client gets an `invalid_grant` error.
@@ -90,7 +90,6 @@ class RefreshTokenRepository implements RefreshTokenRepositoryInterface, Refresh
 The device code grant has the same gap. Implement `DeviceCodeClaimRepositoryInterface` on your device code repository:
 
 ~~~ php
-use League\OAuth2\Server\Entities\DeviceCodeEntityInterface;
 use League\OAuth2\Server\Repositories\DeviceCodeClaimRepositoryInterface;
 use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 
@@ -134,8 +133,8 @@ $server->getEmitter()->addListener(RequestEvent::REFRESH_TOKEN_REUSED, $revokeTo
 
 What a listener should do:
 
-* Revoke the refresh tokens **and** access tokens that came from the same authorization. Revoking everything for the client and the user, as above, is the simple way. If you record which tokens belong together, you can revoke only those: the events have `getAuthCodeId()`, or `getRefreshTokenId()` and `getAccessTokenId()`, and `finalizeScopes()` of the scope repository receives the identifier of the authorization code.
-* Remember that the authorization was revoked, and check that when new tokens are stored. If two requests run at the same moment, the one that won may store its tokens after your listener has run.
+* Revoke the refresh tokens **and** access tokens that came from the same authorization. Revoking everything for the client and the user, as above, is the simple way. If you record [which tokens belong together](/database-setup/#tokens-that-belong-together), you can revoke only those.
+* Remember that the authorization was revoked, **before** you revoke the tokens, and check that after new tokens are stored. If two requests run at the same moment, the one that won may store its tokens after your listener has run. See [Revoking an authorization](/database-setup/#revoking-an-authorization) for the statements.
 * Catch the exceptions of your own code. The library does not, so the client gets the error response of your application instead of `invalid_grant`.
 * Log the identifiers, not the request. `getRequest()` contains the raw token and the client secret.
 
@@ -174,6 +173,8 @@ $server = new \League\OAuth2\Server\AuthorizationServer(
 With a string, the real key is derived from it for every single decryption, which is slow on purpose. That takes more than 100 ms of CPU time on a typical server, also for made-up codes and refresh tokens. Anyone who knows the identifier of a public client can send those, so it is a cheap way to overload your server. With a `Key` object it takes a fraction of a millisecond.
 
 See [Installation](/installation/#key-object) for how to generate a key. **Codes and refresh tokens that were encrypted with the string can't be read with the new key**, so after the switch users have to log in to their clients again.
+
+Codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant` before they are decrypted. You can set a lower limit for the size of requests in your web server.
 
 Use [rate limiting](#rate-limiting) as well.
 
@@ -242,6 +243,9 @@ Only the grants use this clock. The validators for [DPoP proofs](/authorization-
 
 * Don't enable the implicit and password grants.
 * Only register redirect URIs that use `https`, a loopback address or a private scheme of a native app. The library does not check this.
-* Bind access tokens to one API with [resource indicators](/authorization-server/resource-indicators/).
+* Bind access tokens to one API with [resource indicators](/authorization-server/resource-indicators/). **Check the requested resources with a listener**, in particular with [JWT profile access tokens](/authorization-server/jwt-access-tokens/), or every client can get a token for every API.
+* Use one key pair per issuer. If several issuers share one, for example the tenants of an installation, their tokens are taken for each other's.
 * Keep access tokens short-lived. They last one hour by default.
-* Protect the login and consent pages against clickjacking.
+* Protect the consent page against CSRF, and keep each pending authorization request under a key of its own. See the [example](/authorization-server/auth-code-grant/#the-authorization-endpoint).
+* Send `Content-Security-Policy: frame-ancestors 'none'` with the login, consent, device verification and error pages. Otherwise another site can show them in an invisible frame and make users click on them.
+* Restrict the grants of each client with [`supportsGrantType()`](/entity-interface-client/#supportsgranttypestring-granttype-bool). By default a client may use all enabled grants.

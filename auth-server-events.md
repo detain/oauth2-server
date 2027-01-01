@@ -33,7 +33,7 @@ $server->getEmitter()->addListener(
 );
 ~~~
 
-This event is emitted when a client fails to authenticate. In the unreleased version of this fork that includes a confidential client that sends no secret, and a [client assertion](/authorization-server/client-authentication/#private_key_jwt) that is not accepted. You might wish to listen to this event in order to ban clients that fail to authenticate after `n` number of attempts.
+This event is emitted when a client fails to authenticate. In the unreleased version of this fork that includes a confidential client that sends no secret, and a [client assertion](/authorization-server/client-authentication/#private_key_jwt) that is not accepted. Use it to slow down repeated attempts per client and address. Don't ban a client for it: anyone who knows its identifier can cause this event, also with a wrong redirect URI at the authorization endpoint.
 
 You can retrieve the request object that was used by calling `getRequest()` on the event object passed into your callable.
 
@@ -48,7 +48,7 @@ $server->getEmitter()->addListener(
 );
 ~~~
 
-This event is emitted when a user fails to authenticate. You might wish to listen to this event in order to reset passwords or ban users that fail to authenticate after `n` number of attempts.
+This event is emitted when a user fails to authenticate. Use it to slow down repeated attempts per user and address. Don't lock the user out completely, because anyone who knows the user name can cause this event.
 
 You can retrieve the request object that was used by calling `getRequest()` on the event object passed into your callable.
 
