@@ -19,6 +19,7 @@ use InvalidArgumentException;
 use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\AuthenticationRequirements;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
@@ -31,6 +32,7 @@ use LogicException;
 use Psr\Http\Message\ServerRequestInterface;
 
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function explode;
 use function http_build_query;
@@ -77,15 +79,21 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
     /**
      * {@inheritdoc}
      *
-     * @throws LogicException Also if this is an authorization code that lost its resources
+     * @throws LogicException Also if this is an authorization code that lost its resources or its authentication context
      */
     protected function encrypt(string $unencryptedData): string
     {
-        if ($this->completedAuthorizationRequest !== null) {
+        $authorizationRequest = $this->completedAuthorizationRequest;
+
+        if ($authorizationRequest !== null) {
             $payload = json_decode($unencryptedData, true);
 
             if (is_array($payload) && isset($payload['auth_code_id'])) {
-                $this->assertCodeKeepsResources($payload, $this->completedAuthorizationRequest);
+                $this->assertCodeKeepsResources($payload, $authorizationRequest);
+                $this->assertAuthenticationContextIsKept(
+                    AuthenticationContext::fromPayload($payload),
+                    $authorizationRequest
+                );
             }
         }
 
@@ -95,7 +103,7 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
     /**
      * {@inheritdoc}
      *
-     * @throws LogicException Also if an override of completeAuthorizationRequest() lost the resources
+     * @throws LogicException Also if an override of completeAuthorizationRequest() lost the resources or the authentication context
      */
     protected function issueAccessToken(
         DateInterval $accessTokenTTL,
@@ -104,9 +112,14 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
         array $scopes = []
     ): AccessTokenEntityInterface {
         $accessToken = parent::issueAccessToken($accessTokenTTL, $client, $userIdentifier, $scopes);
+        $authorizationRequest = $this->completedAuthorizationRequest;
 
-        if ($this->completedAuthorizationRequest !== null) {
-            $this->assertTokenKeepsResources($accessToken, $this->completedAuthorizationRequest);
+        if ($authorizationRequest !== null) {
+            $this->assertTokenKeepsResources($accessToken, $authorizationRequest);
+            $this->assertAuthenticationContextIsKept(
+                $accessToken instanceof AuthenticationContextAwareInterface ? $accessToken->getAuthenticationContext() : null,
+                $authorizationRequest
+            );
         }
 
         return $accessToken;
@@ -371,7 +384,11 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
 
     /**
      * Check the authentication that the application reported against what the
-     * client asked for, and return it for use in the access token.
+     * client asked for, and return it for use in the access token. An override of
+     * completeAuthorizationRequest() must call this and add the result to the
+     * payload of the authorization code with
+     * {@see AuthenticationContext::toPayload()}, or issue the access token with
+     * issueWithAuthenticationContext().
      *
      * An authentication that is not good enough is an error even if the
      * application did not set a user or an approval, as it may have stopped
@@ -442,5 +459,35 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
         );
 
         return $context;
+    }
+
+    /**
+     * Notice when an override of completeAuthorizationRequest() leaves out how and when the user authenticated. It has
+     * probably not checked the requirements of the client either.
+     *
+     * @param AuthenticationContext|null $kept What the authorization code or access token has
+     *
+     * @throws LogicException
+     */
+    private function assertAuthenticationContextIsKept(
+        ?AuthenticationContext $kept,
+        AuthorizationRequestInterface $authorizationRequest
+    ): void {
+        if (!$authorizationRequest instanceof AuthenticationRequirementsAwareInterface) {
+            return;
+        }
+
+        $expected = $authorizationRequest->getAuthenticationContext()?->toClaims() ?? [];
+        $claims = $kept?->toClaims() ?? [];
+
+        if (
+            array_diff_key($expected, $claims) !== []
+            || ($claims === [] && $authorizationRequest->getAuthenticationRequirements() !== null)
+        ) {
+            throw new LogicException(
+                'The authentication context of the authorization request was lost. An override of'
+                . ' completeAuthorizationRequest() must use getVerifiedAuthenticationContext()'
+            );
+        }
     }
 }

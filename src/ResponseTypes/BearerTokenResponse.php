@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\ResponseTypes;
 
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
@@ -206,7 +207,8 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
      * The member of the refresh token that holds the `acr` and `auth_time`, so
      * that they stay the same when the access token is renewed (RFC 9470,
      * section 6.1). A subclass that builds its own refresh token payload must
-     * add it, or the next access token will not have them.
+     * add it. Otherwise a LogicException is thrown, because the next access token
+     * would not have them.
      *
      * @return array{authentication_context?: array{acr?: string, auth_time?: int}}
      */
@@ -220,7 +222,8 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
     /**
      * {@inheritdoc}
      *
-     * @throws LogicException Also if this is a refresh token that lost its DPoP binding or its resources
+     * @throws LogicException Also if this is a refresh token that lost its DPoP binding, its resources or its
+     *                        authentication context
      */
     protected function encrypt(string $unencryptedData): string
     {
@@ -241,6 +244,18 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
                 throw new LogicException(
                     'The refresh token must keep the resources of the grant. Add getRefreshTokenResources() to its'
                     . ' payload as `resources`'
+                );
+            }
+
+            $authenticationContext = $this->getRefreshTokenAuthenticationContext();
+
+            if (
+                $authenticationContext !== []
+                && AuthenticationContext::fromPayload($payload)?->toPayload() !== $authenticationContext
+            ) {
+                throw new LogicException(
+                    'The refresh token must keep the authentication context. Add getRefreshTokenAuthenticationContext() to'
+                    . ' its payload'
                 );
             }
         }
