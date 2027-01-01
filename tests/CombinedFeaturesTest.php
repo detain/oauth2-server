@@ -26,6 +26,7 @@ use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\ResourceServer;
 use League\OAuth2\Server\TokenServer;
+use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\ClaimingAuthCodeRepository;
 use LeagueTests\Stubs\ClaimingRefreshTokenRepository;
 use LeagueTests\Stubs\ClientEntity;
@@ -162,6 +163,42 @@ class CombinedFeaturesTest extends TestCase
 
         self::assertArrayHasKey('access_token', $this->requestToken($server, $refresh));
         self::assertSame(1, $this->refreshTokens->claims);
+    }
+
+    public function testRepeatedScopeIsLookedUpOnce(): void
+    {
+        $scope = new ScopeEntity();
+        $scope->setIdentifier('read');
+        $scopes = $this->createMock(ScopeRepositoryInterface::class);
+        $scopes->expects(self::once())->method('getScopeEntityByIdentifier')->willReturn($scope);
+        $this->scopes = $scopes;
+
+        $authRequest = $this->createServer()->validateAuthorizationRequest((new ServerRequest())->withQueryParams([
+            'response_type'         => 'code',
+            'client_id'             => 'client',
+            'scope'                 => str_repeat('read ', 1000),
+            'code_challenge'        => str_repeat('a', 43),
+            'code_challenge_method' => 'S256',
+        ]));
+
+        self::assertSame([$scope], $authRequest->getScopes());
+    }
+
+    public function testUnsupportedEntityDoesNotUseUpTheCode(): void
+    {
+        $code = $this->authorize($this->createServer());
+
+        // The application is rolled back to an entity without support for resources
+        $accessTokens = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokens->method('getNewToken')->willReturn(new AccessTokenEntity());
+        $this->accessTokens = $accessTokens;
+
+        try {
+            $this->requestToken($this->createServer(), $this->codeExchange($code));
+            self::fail('The resources were ignored');
+        } catch (LogicException) {
+            self::assertSame(0, $this->authCodes->claims);
+        }
     }
 
     public function testBearerTokenValidatorRejectsJwtProfileTokens(): void

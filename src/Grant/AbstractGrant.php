@@ -52,6 +52,7 @@ use function array_filter;
 use function array_is_list;
 use function array_key_exists;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function bin2hex;
 use function count;
@@ -242,7 +243,10 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      */
     private function convertScopesQueryStringToArray(string $scopes): array
     {
-        return array_filter(explode(self::SCOPE_DELIMITER_STRING, trim($scopes)), static fn ($scope) => $scope !== '');
+        // Every scope is looked up in the repository, so a repeated one must not count twice
+        return array_unique(
+            array_filter(explode(self::SCOPE_DELIMITER_STRING, trim($scopes)), static fn ($scope) => $scope !== '')
+        );
     }
 
     /**

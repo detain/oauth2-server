@@ -44,6 +44,7 @@ The latest version of this package supports the following versions of PHP:
 - PHP 8.3
 - PHP 8.4
 - PHP 8.5
+- PHP 8.6
 
 The `openssl` and `json` extensions are also required.
 

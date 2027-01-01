@@ -25,6 +25,10 @@ interface DeviceCodeRepositoryInterface extends RepositoryInterface
     /**
      * Persists a device code to permanent storage.
      *
+     * This is also called when the client polls for a pending code, to store the time of the request. The user may
+     * have approved or denied the request since the entity was loaded, so an update must not replace a stored user
+     * identifier and decision with an empty one.
+     *
      * @throws UniqueTokenIdentifierConstraintViolationException
      */
     public function persistDeviceCode(DeviceCodeEntityInterface $deviceCodeEntity): void;

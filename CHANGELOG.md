@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator` rejects RFC 9068 access tokens, whose audience it would report as the client. Use `JwtProfileTokenValidator` for them
 - `BearerTokenValidator` rejects JWTs without a `jti` or `scopes` claim, such as ID tokens signed with the same key
 - Error responses of the implicit grant are always added to the fragment of the redirect URI, also without the `$useFragment` argument
+- A scope that is repeated in a request is looked up only once
+- A device authorization request can no longer be completed when it is expired or revoked, or after another user has completed it
 - Require `lcobucci/jwt` 5.6.3, because 5.6.0 raises a `TypeError` for malformed tokens
 
 ## [9.5.0] - 2026-11-20

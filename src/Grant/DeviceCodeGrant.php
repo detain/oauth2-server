@@ -34,6 +34,7 @@ use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use TypeError;
 
+use function in_array;
 use function is_null;
 use function random_int;
 use function strlen;
@@ -121,6 +122,19 @@ class DeviceCodeGrant extends AbstractGrant
 
         if ($userId === '') {
             throw OAuthServerException::invalidRequest('user_id', 'User ID is required');
+        }
+
+        if ($this->now()->getTimestamp() > $deviceCode->getExpiryDateTime()->getTimestamp()) {
+            throw OAuthServerException::expiredToken('device_code');
+        }
+
+        if ($this->deviceCodeRepository->isDeviceCodeRevoked($deviceCode->getIdentifier())) {
+            throw OAuthServerException::invalidRequest('device_code', 'Device code has been revoked');
+        }
+
+        // Someone else must not be able to overwrite the decision of the user, and have the device use their account
+        if (!in_array($deviceCode->getUserIdentifier(), [null, $userId], true)) {
+            throw OAuthServerException::invalidRequest('device_code', 'Device code was completed by another user');
         }
 
         $deviceCode->setUserIdentifier($userId);

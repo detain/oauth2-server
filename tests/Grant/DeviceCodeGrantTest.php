@@ -28,6 +28,7 @@ use LeagueTests\Stubs\DeviceCodeEntity;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
@@ -313,6 +314,7 @@ class DeviceCodeGrantTest extends TestCase
         $deviceCode = new DeviceCodeEntity();
         $deviceCode->setIdentifier('deviceCodeEntityIdentifier');
         $deviceCode->setUserCode('foo');
+        $deviceCode->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
 
         $deviceCodeRepository = $this->getMockBuilder(DeviceCodeRepositoryInterface::class)->getMock();
         $deviceCodeRepository->method('getDeviceCodeEntityByDeviceCode')->willReturn($deviceCode);
@@ -327,6 +329,44 @@ class DeviceCodeGrantTest extends TestCase
         $grant->completeDeviceAuthorizationRequest($deviceCode->getIdentifier(), 'userId', true);
 
         $this::assertEquals('userId', $deviceCode->getUserIdentifier());
+    }
+
+    #[TestWith(['expired_token', '-1 second', false, null])]
+    #[TestWith(['invalid_request', '+1 hour', true, null])]
+    #[TestWith(['invalid_request', '+1 hour', false, 'alice'])]
+    public function testCannotCompleteDeviceAuthorizationRequest(
+        string $error,
+        string $expiry,
+        bool $revoked,
+        ?string $decidedBy
+    ): void {
+        $deviceCode = new DeviceCodeEntity();
+        $deviceCode->setIdentifier('code');
+        $deviceCode->setExpiryDateTime(new DateTimeImmutable($expiry));
+
+        if ($decidedBy !== null && $decidedBy !== '') {
+            $deviceCode->setUserIdentifier($decidedBy);
+        }
+
+        $deviceCodeRepository = $this->createMock(DeviceCodeRepositoryInterface::class);
+        $deviceCodeRepository->method('getDeviceCodeEntityByDeviceCode')->willReturn($deviceCode);
+        $deviceCodeRepository->method('isDeviceCodeRevoked')->willReturn($revoked);
+        $deviceCodeRepository->expects(self::never())->method('persistDeviceCode');
+
+        $grant = new DeviceCodeGrant(
+            $deviceCodeRepository,
+            $this->createMock(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M'),
+            'https://example.com/device'
+        );
+
+        try {
+            $grant->completeDeviceAuthorizationRequest('code', 'mallory', true);
+            self::fail('The request was completed');
+        } catch (OAuthServerException $exception) {
+            self::assertSame($error, $exception->getErrorType());
+            self::assertSame($decidedBy, $deviceCode->getUserIdentifier());
+        }
     }
 
     public function testDeviceAuthorizationResponse(): void
