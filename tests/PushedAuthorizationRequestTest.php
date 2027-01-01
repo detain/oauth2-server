@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace LeagueTests;
 
+use Closure;
 use DateInterval;
 use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use Laminas\Diactoros\Stream;
 use Laminas\Diactoros\Uri;
+use League\OAuth2\Server\AuthenticationContext;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -23,12 +25,13 @@ use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
-use LeagueTests\Stubs\AccessTokenEntity;
 use LeagueTests\Stubs\AuthCodeEntity;
+use LeagueTests\Stubs\AuthenticatedAccessTokenEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\GrantType;
 use LeagueTests\Stubs\PushedAuthorizationRequestClientEntity;
 use LeagueTests\Stubs\PushedAuthorizationRequestRepository;
+use LeagueTests\Stubs\ResourceRestrictedAccessTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
 use LeagueTests\Stubs\StubResponseType;
 use LeagueTests\Stubs\UserEntity;
@@ -37,6 +40,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 
 use function array_key_first;
 use function array_merge;
@@ -132,8 +136,8 @@ class PushedAuthorizationRequestTest extends TestCase
 
         $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
         $accessTokenRepository->method('getNewToken')->willReturnCallback(
-            static function (ClientEntityInterface $client): AccessTokenEntity {
-                $token = new AccessTokenEntity();
+            static function (ClientEntityInterface $client): ResourceRestrictedAccessTokenEntity {
+                $token = new ResourceRestrictedAccessTokenEntity();
                 $token->setClient($client);
 
                 return $token;
@@ -436,6 +440,56 @@ class PushedAuthorizationRequestTest extends TestCase
         }
     }
 
+    /**
+     * The grant that is enabled first must not hide the mistake because the client may only use another one.
+     */
+    public function testErrorsForAClientThatMayNotUseEveryGrant(): void
+    {
+        $client = new class () extends ClientEntity {
+            public function supportsGrantType(string $grantType): bool
+            {
+                return $grantType === 'implicit';
+            }
+        };
+        $client->setIdentifier('confidential');
+        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setConfidential();
+        $this->clients['confidential'] = $client;
+        $push = fn (array $changes): string => $this->push(
+            $this->createServer(),
+            $this->createPushRequest(array_merge(self::CONFIDENTIAL, $changes))
+        );
+
+        $this->catchError(fn () => $push(['response_type' => 'foo']), 'unsupported_response_type');
+        $this->catchError(fn () => $push(['response_type' => '', 'request_uri' => 'x']), 'invalid_request');
+        $this->catchError(fn () => $push(['response_type' => 'foo', 'client_secret' => 'wrong']), 'invalid_client', 401);
+        $this->catchError(fn () => $push(['response_type' => 'code']), 'unauthorized_client');
+        self::assertSame([], $this->repository->payloads);
+
+        $push(['response_type' => 'token']);
+        self::assertCount(1, $this->repository->payloads);
+    }
+
+    public function testErrorForAClientThatMayNotUseAnyGrant(): void
+    {
+        $client = new class () extends ClientEntity {
+            public function supportsGrantType(string $grantType): bool
+            {
+                return false;
+            }
+        };
+        $client->setIdentifier('confidential');
+        $this->clients['confidential'] = $client;
+
+        $this->catchError(
+            fn () => $this->push(
+                $this->createServer(),
+                $this->createPushRequest(array_merge(self::CONFIDENTIAL, ['response_type' => 'foo']))
+            ),
+            'unauthorized_client'
+        );
+    }
+
     public function testPublicClientNeedsPkce(): void
     {
         $parameters = self::PUBLIC;
@@ -453,6 +507,23 @@ class PushedAuthorizationRequestTest extends TestCase
             ->withHeader('Authorization', 'Basic ' . base64_encode('confidential:secret'));
 
         $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request');
+    }
+
+    public function testClientIdMustBeUtf8(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier("\xff");
+        $client->setRedirectUri(self::REDIRECT_URI);
+        $client->setConfidential();
+        $this->clients["\xff"] = $client;
+
+        $this->catchError(
+            fn () => $this->push(
+                $this->createServer(),
+                $this->createPushRequest(array_merge(self::CONFIDENTIAL, ['client_id' => "\xff"]))
+            ),
+            'invalid_request'
+        );
     }
 
     public function testClientCannotPushForAnotherClient(): void
@@ -490,6 +561,13 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('POST', $exception->generateHttpResponse(new Response())->getHeaderLine('Allow'));
     }
 
+    public function testOtherExceptionsWithStatus405AreUnchanged(): void
+    {
+        $exception = new OAuthServerException('The request method must be GET.', 99, 'invalid_request', 405);
+
+        self::assertFalse($exception->generateHttpResponse(new Response())->hasHeader('Allow'));
+    }
+
     /**
      * @return array<array{string}>
      */
@@ -522,8 +600,8 @@ class PushedAuthorizationRequestTest extends TestCase
         $base = http_build_query(self::CONFIDENTIAL);
 
         yield 'long value' => [$base . '&x=' . str_repeat('a', 33000)];
-        yield 'many parameters' => [$base . str_repeat('&a=b', 200)];
-        yield 'many array elements' => [$base . str_repeat('&a[]=b', 200)];
+        yield 'many parameters' => [$base . str_repeat('&resource=b', 200)];
+        yield 'many array elements' => [$base . str_repeat('&resource[]=b', 200)];
     }
 
     #[DataProvider('oversizedProvider')]
@@ -533,18 +611,53 @@ class PushedAuthorizationRequestTest extends TestCase
 
         $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request', 413);
 
-        if (!str_contains($body, '&a=b')) {
+        if (!str_contains($body, '&resource=b')) {
             // The raw body is not always available
             $withoutBody = $request->withBody(new Stream('php://temp', 'r+'));
             $this->catchError(fn () => $this->push($this->createServer(), $withoutBody), 'invalid_request', 413);
         }
     }
 
+    public function testParametersThatAreNotStoredCountForTheSize(): void
+    {
+        $request = $this->createPushRequest(self::CONFIDENTIAL + ['client_assertion' => str_repeat('a', 33000)]);
+
+        $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request', 413);
+    }
+
+    public function testBodyOfAnotherContentTypeIsNotUsed(): void
+    {
+        $server = $this->createServer();
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=https://a.example&resource=https://b.example')
+            ->withHeader('Content-Type', 'text/plain');
+        $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $request),
+        ]));
+
+        self::assertStringNotContainsString('resource=https%3A%2F%2Fa.example', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=https%3A%2F%2Fb.example', $resolved->getUri()->getQuery());
+    }
+
+    public function testSpacesAroundTheClientIdAreIgnored(): void
+    {
+        $server = $this->createServer();
+        $requestUri = $this->push(
+            $server,
+            $this->createPushRequest(array_merge(self::CONFIDENTIAL, ['client_id' => ' confidential ']))
+        );
+
+        $authRequest = $server->validateAuthorizationRequest(
+            $this->createAuthorizeRequest(['client_id' => 'confidential', 'request_uri' => $requestUri])
+        );
+        self::assertSame('confidential', $authRequest->getClient()->getIdentifier());
+    }
+
     public function testExtraParametersAreRestoredUnchanged(): void
     {
-        $extra = 'audience=https%3A%2F%2Fa.example%2F&audience=https%3A%2F%2Fb.example%2F%3Fx%3D1%262'
-            . '&dpop_jkt=0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I&acr_values=urn%3Aa+urn%3Ab&max_age=0'
-            . '&claims=%7B%22id_token%22%3A%7B%22%C3%A9%22%3Anull%7D%7D&list%5B%5D=1&list%5B%5D=2'
+        $extra = 'resource=https%3A%2F%2Fa.example%2F&resource=https%3A%2F%2Fb.example%2F%3Fx%3D1%262'
+            . '&dpop_jkt=0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I&acr_values=https%3A%2F%2Fa.example+https%3A%2F%2Fb.example&max_age=0'
+            . '&claims=%7B%22id_token%22%3A%7B%22%C3%A9%22%3Anull%7D%7D&list%5B%5D=1'
             . '&a.b=c&empty=&binary=%FF%00%23&7=seven&space=+x+';
         $server = $this->createServer();
         $requestUri = $this->push($server, $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&' . $extra));
@@ -567,9 +680,9 @@ class PushedAuthorizationRequestTest extends TestCase
 
     public function testChangedParsedBodyTakesPrecedence(): void
     {
-        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&audience=a&audience=b&nonce=1');
+        $request = $this->createRawPushRequest(http_build_query(self::CONFIDENTIAL) . '&resource=https://a.example&resource=https://b.example&nonce=1');
         $request = $request->withParsedBody(
-            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'audience' => 'b', 'max_age' => 60, 'nonce' => null])
+            array_merge(self::CONFIDENTIAL, ['state' => 'changed', 'resource' => 'https://b.example', 'max_age' => 60, 'nonce' => null])
         );
         $server = $this->createServer();
 
@@ -581,7 +694,58 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('changed', $resolved->getQueryParams()['state']);
         self::assertSame('60', $resolved->getQueryParams()['max_age']);
         self::assertArrayNotHasKey('nonce', $resolved->getQueryParams());
-        self::assertStringContainsString('audience=a&audience=b', $resolved->getUri()->getQuery());
+        self::assertStringContainsString('resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example', $resolved->getUri()->getQuery());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function repeatedParameterProvider(): iterable
+    {
+        yield 'redirect_uri' => ['redirect_uri=https%3A%2F%2Fattacker.example%2F'];
+        yield 'same value' => ['response_type=code'];
+        yield 'without a value' => ['state='];
+        yield 'client authentication' => ['client_secret=other'];
+        yield 'encoded name' => ['client%5Fid=other'];
+        yield 'name that PHP changes' => ['client.id=other'];
+        yield 'array' => ['scope%5B%5D=admin'];
+        yield 'unknown to the library' => ['audience=a&audience=b'];
+        yield 'repeated array' => ['list%5B%5D=a&list%5B%5D=b'];
+    }
+
+    #[DataProvider('repeatedParameterProvider')]
+    public function testRepeatedParametersAreRefused(string $repeated): void
+    {
+        $valid = http_build_query(self::CONFIDENTIAL);
+
+        foreach ([$repeated . '&' . $valid, $valid . '&' . $repeated] as $body) {
+            // The parsed body of a valid request, to show that the raw one decides
+            $request = $this->createPushRequest(self::CONFIDENTIAL, $body);
+            $exception = $this->catchError(fn () => $this->push($this->createServer(), $request), 'invalid_request');
+            self::assertStringContainsString('must not be repeated', (string) $exception->getHint());
+        }
+
+        self::assertSame([], $this->repository->payloads);
+    }
+
+    public function testResourceMayBeRepeated(): void
+    {
+        $server = $this->createServer();
+
+        foreach (['resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example', 'resource%5B%5D=https%3A%2F%2Fa.example&resource%5B%5D=https%3A%2F%2Fb.example'] as $resources) {
+            // Empty pairs are not parameters
+            $body = '&&' . http_build_query(self::CONFIDENTIAL) . '&' . $resources . '&';
+            $resolved = $server->resolvePushedAuthorizationRequest($this->createAuthorizeRequest([
+                'client_id' => 'confidential',
+                'request_uri' => $this->push($server, $this->createRawPushRequest($body)),
+            ]));
+
+            self::assertStringEndsWith('&' . $resources, $resolved->getUri()->getQuery());
+
+            $authRequest = $server->validateAuthorizationRequest($resolved);
+            self::assertInstanceOf(AuthorizationRequest::class, $authRequest);
+            self::assertSame(['https://a.example', 'https://b.example'], $authRequest->getResources());
+        }
     }
 
     public function testBodyPositionIsKept(): void
@@ -797,6 +961,61 @@ class PushedAuthorizationRequestTest extends TestCase
         $this->catchError(fn () => $server->validateAuthorizationRequest($request), 'invalid_request_uri');
     }
 
+    public function testMistakesOfTheApplicationDoNotUseUpTheRequestUri(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+
+        try {
+            $server->completeAuthorizationRequest($authRequest, new Response());
+            self::fail('The user is missing');
+        } catch (LogicException) {
+            self::assertCount(1, $this->repository->payloads);
+        }
+
+        $authRequest->setGrantTypeId('unknown');
+
+        try {
+            $this->complete($server, $authRequest);
+            self::fail('The grant type is not enabled');
+        } catch (LogicException) {
+            self::assertCount(1, $this->repository->payloads);
+        }
+
+        $authRequest->setGrantTypeId('authorization_code');
+        self::assertSame(302, $this->complete($server, $authRequest)->getStatusCode());
+        self::assertSame([], $this->repository->payloads);
+    }
+
+    public function testRequestUriStaysUsedIfTheGrantFails(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+        $authCodeRepository = $this->createMock(AuthCodeRepositoryInterface::class);
+        $authCodeRepository->method('getNewAuthCode')->willThrowException(new RuntimeException('The database is down'));
+        $server->enableGrantType(new AuthCodeGrant(
+            $authCodeRepository,
+            $this->createMock(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M')
+        ));
+
+        try {
+            $this->complete($server, $authRequest);
+            self::fail('No exception was thrown');
+        } catch (RuntimeException) {
+            self::assertSame([], $this->repository->payloads);
+        }
+
+        $server->enableGrantType($this->createAuthCodeGrant());
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'invalid_request_uri');
+    }
+
     public function testRequestUriSurvivesTheSessionAndMayExpireBeforeCompletion(): void
     {
         $server = $this->createServer();
@@ -815,6 +1034,36 @@ class PushedAuthorizationRequestTest extends TestCase
         $replayed = unserialize($session);
         self::assertInstanceOf(AuthorizationRequest::class, $replayed);
         $this->catchError(fn () => $this->complete($server, $replayed), 'invalid_request_uri');
+    }
+
+    public function testRequestMustBeCompletedWithinAnHourAfterTheExpiry(): void
+    {
+        $server = $this->createServer();
+        $request = $this->createPushRequest(self::CONFIDENTIAL);
+        $validate = fn (): AuthorizationRequestInterface => $server->validateAuthorizationRequest(
+            $this->createAuthorizeRequest(['client_id' => 'confidential', 'request_uri' => $this->push($server, $request)])
+        );
+
+        $authRequest = $validate();
+        $this->changeStoredPayload(['expires_at' => time() - 3600 + 30]);
+        self::assertSame(302, $this->complete($server, $authRequest)->getStatusCode());
+
+        // The repository did not delete it
+        $authRequest = $validate();
+        $this->changeStoredPayload(['expires_at' => time() - 3600]);
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'invalid_request_uri');
+    }
+
+    public function testMalformedStorageIsFoundOnCompletion(): void
+    {
+        $server = $this->createServer();
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+        ]));
+        $this->changeStoredPayload(['expires_at' => null]);
+
+        $this->catchError(fn () => $this->complete($server, $authRequest), 'server_error', 500);
     }
 
     public function testResolvedRequestStaysSingleUse(): void
@@ -915,6 +1164,32 @@ class PushedAuthorizationRequestTest extends TestCase
         $server->validateAuthorizationRequest($this->createAuthorizeRequest(self::PUBLIC));
     }
 
+    public function testRequirementOfAClientThatACustomGrantDoesNotSet(): void
+    {
+        $authorizationRequest = new AuthorizationRequest();
+        $server = $this->createServer();
+        $server->enableGrantType($this->createGrantThatValidates(static fn () => $authorizationRequest));
+
+        self::assertSame(
+            $authorizationRequest,
+            $server->validateAuthorizationRequest($this->createAuthorizeRequest(self::CONFIDENTIAL))
+        );
+    }
+
+    /**
+     * @param Closure(): AuthorizationRequestInterface $validate
+     */
+    private function createGrantThatValidates(Closure $validate): AuthCodeGrant
+    {
+        $grant = $this->getMockBuilder(AuthCodeGrant::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['validateAuthorizationRequest'])
+            ->getMock();
+        $grant->method('validateAuthorizationRequest')->willReturnCallback($validate);
+
+        return $grant;
+    }
+
     public function testNothingChangesWhenNotEnabled(): void
     {
         $server = $this->createServer(false);
@@ -951,12 +1226,7 @@ class PushedAuthorizationRequestTest extends TestCase
     {
         $server = $this->createServer();
         $authorizationRequest = $this->createMock(AuthorizationRequestInterface::class);
-        $grant = $this->getMockBuilder(AuthCodeGrant::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['validateAuthorizationRequest'])
-            ->getMock();
-        $grant->method('validateAuthorizationRequest')->willReturn($authorizationRequest);
-        $server->enableGrantType($grant);
+        $server->enableGrantType($this->createGrantThatValidates(static fn () => $authorizationRequest));
 
         try {
             $this->push($server, $this->createPushRequest(self::CONFIDENTIAL));
@@ -1002,5 +1272,77 @@ class PushedAuthorizationRequestTest extends TestCase
         self::assertSame('Check the `unknown` scope', $exception->getHint());
         self::assertInstanceOf(OAuthServerException::class, $exception->getPrevious());
         self::assertTrue($exception->getPrevious()->hasRedirect());
+    }
+
+    public function testAuthenticationRequirements(): void
+    {
+        $accessTokenRepository = $this->createMock(AccessTokenRepositoryInterface::class);
+        $accessTokenRepository->method('getNewToken')->willReturnCallback(
+            static fn (): AuthenticatedAccessTokenEntity => new AuthenticatedAccessTokenEntity()
+        );
+        $grant = $this->createAuthCodeGrant();
+        $grant->enableStepUpAuthentication();
+        $server = $this->createServer();
+        $server->enableGrantType($grant);
+        $grant->setAccessTokenRepository($accessTokenRepository);
+
+        $open = fn (): AuthorizationRequest => $this->openPushedRequest($server, ['acr_values' => 'gold']);
+
+        // A mistake of the application, which can be corrected
+        $authRequest = $open();
+
+        try {
+            $this->complete($server, $authRequest);
+            self::fail('The authentication context is missing');
+        } catch (LogicException) {
+            self::assertCount(1, $this->repository->payloads);
+        }
+
+        $authRequest->setAuthenticationContext(new AuthenticationContext('gold'));
+        self::assertSame(302, $this->complete($server, $authRequest)->getStatusCode());
+        self::assertSame([], $this->repository->payloads);
+
+        // An answer for the client, which does not need a user
+        $authRequest = $open();
+        $authRequest->setAuthenticationContext(new AuthenticationContext('silver'));
+
+        try {
+            $server->completeAuthorizationRequest($authRequest, new Response());
+            self::fail('The authentication is not good enough');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('unmet_authentication_requirements', $exception->getErrorType());
+            self::assertTrue($exception->hasRedirect());
+            self::assertSame([], $this->repository->payloads);
+        }
+    }
+
+    /**
+     * @param array<string, string> $parameters
+     */
+    private function openPushedRequest(AuthorizationServer $server, array $parameters): AuthorizationRequest
+    {
+        $authRequest = $server->validateAuthorizationRequest($this->createAuthorizeRequest([
+            'client_id' => 'confidential',
+            'request_uri' => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL + $parameters)),
+        ]));
+        self::assertInstanceOf(AuthorizationRequest::class, $authRequest);
+
+        return $authRequest;
+    }
+
+    public function testChangedPayloadOfAnErrorIsKept(): void
+    {
+        $error = OAuthServerException::accessDenied(null, self::REDIRECT_URI);
+        $error->setPayload(['error' => 'access_denied', 'error_uri' => 'https://as.example.com/errors/1']);
+        $server = $this->createServer();
+        $server->enableGrantType($this->createGrantThatValidates(static fn () => throw $error));
+
+        $exception = $this->catchError(
+            fn () => $this->push($server, $this->createPushRequest(self::CONFIDENTIAL)),
+            'access_denied',
+            401
+        );
+
+        self::assertSame($error->getPayload(), $exception->getPayload());
     }
 }

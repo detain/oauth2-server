@@ -15,6 +15,7 @@ namespace League\OAuth2\Server\Handlers;
 use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Grant\PushedAuthorizationRequestGrantInterface;
@@ -76,9 +77,14 @@ final class PushedAuthorizationRequestHandler
     private const MAX_PARAMETERS = 200;
 
     /**
-     * How long a user may take to log in and decide, after the request URI has expired.
+     * The only parameter that a specification allows more than once in an authorization request (RFC 8707 section 2).
      */
-    private const COMPLETION_PERIOD = 'PT1H';
+    private const REPEATABLE_PARAMETER = 'resource';
+
+    /**
+     * How many seconds a user may take to log in and decide, after the request URI has expired.
+     */
+    private const COMPLETION_PERIOD = 3600;
 
     /**
      * @throws InvalidArgumentException If the lifetime is shorter than a second
@@ -107,16 +113,23 @@ final class PushedAuthorizationRequestHandler
         array $grantTypes
     ): ResponseInterface {
         if ($request->getMethod() !== 'POST') {
-            throw new OAuthServerException('The request method must be POST.', 3, 'invalid_request', 405);
+            throw new class ('The request method must be POST.', 3, 'invalid_request', 405) extends OAuthServerException {
+                /**
+                 * @return array<string, string>
+                 */
+                public function getHttpHeaders(): array
+                {
+                    // Required with this status code (RFC 9110 section 15.5.6)
+                    return parent::getHttpHeaders() + ['Allow' => 'POST'];
+                }
+            };
         }
 
         $query = $this->encodeAuthorizationParameters($request);
         $authorizationHttpRequest = self::withQuery($request, $query);
         $parameters = $authorizationHttpRequest->getQueryParams();
 
-        [$grantType, $isResponsible] = $this->selectGrantType($authorizationHttpRequest, $grantTypes);
-
-        $client = $grantType->authenticatePushedAuthorizationRequestClient($request);
+        [$grantType, $client] = $this->authenticateClient($request, $authorizationHttpRequest, $grantTypes);
 
         if (isset($parameters['request_uri'])) {
             throw OAuthServerException::invalidRequest('request_uri', 'The `request_uri` parameter cannot be pushed');
@@ -127,10 +140,14 @@ final class PushedAuthorizationRequestHandler
             throw OAuthServerException::invalidRequest('request', 'Request objects are not supported');
         }
 
-        // Whatever the client authenticated with, the request has to be its own
+        // Whatever the client authenticated with, the request has to be its own. Only valid UTF-8 can be stored as JSON.
         $clientId = $parameters['client_id'] ?? null;
 
-        if (!is_string($clientId) || trim($clientId) !== $client->getIdentifier()) {
+        if (
+            !is_string($clientId)
+            || trim($clientId) !== $client->getIdentifier()
+            || preg_match('//u', $clientId) !== 1
+        ) {
             throw OAuthServerException::invalidRequest('client_id');
         }
 
@@ -138,14 +155,14 @@ final class PushedAuthorizationRequestHandler
             throw OAuthServerException::invalidRequest('response_type');
         }
 
-        if (!$isResponsible) {
+        if ($grantType === null) {
             throw OAuthServerException::unsupportedResponseType();
         }
 
         try {
             $authorizationRequest = $grantType->validateAuthorizationRequest($authorizationHttpRequest);
         } catch (OAuthServerException $exception) {
-            throw $this->toDirectError($exception, $request);
+            throw $this->toDirectError($exception);
         }
 
         // Find out now rather than when the user arrives
@@ -162,7 +179,7 @@ final class PushedAuthorizationRequestHandler
                 'expires_at' => $expiresAt->getTimestamp(),
                 'query'      => $query,
             ], JSON_THROW_ON_ERROR),
-            $expiresAt->add(new DateInterval(self::COMPLETION_PERIOD))
+            $expiresAt->setTimestamp($expiresAt->getTimestamp() + self::COMPLETION_PERIOD)
         );
 
         $response = $response
@@ -210,23 +227,7 @@ final class PushedAuthorizationRequestHandler
         }
 
         // Other request URIs, such as the https URLs of RFC 9101, are refused and never fetched
-        $reference = is_string($requestUri) ? self::getReference($requestUri) : null;
-        $payload = $reference === null ? null : $this->repository->getPushedAuthorizationRequest($reference);
-
-        if ($payload === null) {
-            throw self::unusableRequestUri();
-        }
-
-        $payload = json_decode($payload, true);
-
-        if (
-            !is_array($payload)
-            || !is_string($payload['client_id'] ?? null)
-            || !is_int($payload['expires_at'] ?? null)
-            || !is_string($payload['query'] ?? null)
-        ) {
-            throw OAuthServerException::serverError('The stored pushed authorization request is malformed');
-        }
+        $payload = $this->getPayload(is_string($requestUri) ? self::getReference($requestUri) : null);
 
         if ($payload['client_id'] !== $clientId || $payload['expires_at'] <= time()) {
             throw self::unusableRequestUri();
@@ -248,15 +249,47 @@ final class PushedAuthorizationRequestHandler
     /**
      * Use up the request URI.
      *
-     * @throws OAuthServerException If it was used before
+     * @throws OAuthServerException If it was used before, or if the user took too long
      */
     public function claimRequestUri(string $requestUri): void
     {
         $reference = self::getReference($requestUri);
 
-        if ($reference === null || !$this->repository->claimPushedAuthorizationRequest($reference)) {
+        // The application may delete expired requests late or not at all
+        if (
+            $reference === null
+            || $this->getPayload($reference)['expires_at'] + self::COMPLETION_PERIOD <= time()
+            || !$this->repository->claimPushedAuthorizationRequest($reference)
+        ) {
             throw self::unusableRequestUri();
         }
+    }
+
+    /**
+     * @return array{client_id: string, expires_at: int, query: string}
+     *
+     * @throws OAuthServerException
+     */
+    private function getPayload(?string $reference): array
+    {
+        $payload = $reference === null ? null : $this->repository->getPushedAuthorizationRequest($reference);
+
+        if ($payload === null) {
+            throw self::unusableRequestUri();
+        }
+
+        $payload = json_decode($payload, true);
+
+        if (
+            !is_array($payload)
+            || !is_string($payload['client_id'] ?? null)
+            || !is_int($payload['expires_at'] ?? null)
+            || !is_string($payload['query'] ?? null)
+        ) {
+            throw OAuthServerException::serverError('The stored pushed authorization request is malformed');
+        }
+
+        return $payload;
     }
 
     /**
@@ -275,45 +308,58 @@ final class PushedAuthorizationRequestHandler
     }
 
     /**
-     * Find the grant that handles the request. If there is none, another one can still authenticate the client, so that
-     * clients are always authenticated first (RFC 9126 section 2.1).
+     * Authenticate the client with the grant that handles the request. If there is none, another one that the client may
+     * use does it, so that clients are always authenticated first (RFC 9126 section 2.1).
      *
      * @param GrantTypeInterface[] $grantTypes
      *
-     * @return array{0: GrantTypeInterface&PushedAuthorizationRequestGrantInterface, 1: bool}
+     * @return array{0: GrantTypeInterface|null, 1: ClientEntityInterface} Null if no grant handles the request
      *
-     * @throws LogicException If no grant is enabled that uses the authorization endpoint
+     * @throws OAuthServerException
+     * @throws LogicException       If no grant is enabled that uses the authorization endpoint
      */
-    private function selectGrantType(ServerRequestInterface $authorizationHttpRequest, array $grantTypes): array
-    {
+    private function authenticateClient(
+        ServerRequestInterface $request,
+        ServerRequestInterface $authorizationHttpRequest,
+        array $grantTypes
+    ): array {
         $query = $authorizationHttpRequest->getQueryParams();
-        $fallback = null;
+        $grantTypes = array_filter(
+            $grantTypes,
+            static fn (GrantTypeInterface $grantType): bool => $grantType instanceof PushedAuthorizationRequestGrantInterface
+        );
 
-        foreach ($grantTypes as $grantType) {
-            if (!$grantType instanceof PushedAuthorizationRequestGrantInterface) {
-                continue;
+        if (isset($query['response_type'], $query['client_id']) && is_string($query['response_type'])) {
+            foreach ($grantTypes as $grantType) {
+                if ($grantType->canRespondToAuthorizationRequest($authorizationHttpRequest)) {
+                    return [$grantType, $grantType->authenticatePushedAuthorizationRequestClient($request)];
+                }
             }
-
-            if (
-                isset($query['response_type'], $query['client_id'])
-                && is_string($query['response_type'])
-                && $grantType->canRespondToAuthorizationRequest($authorizationHttpRequest)
-            ) {
-                return [$grantType, true];
-            }
-
-            $fallback ??= $grantType;
         }
 
-        return $fallback !== null
-            ? [$fallback, false]
-            : throw new LogicException('Pushed authorization requests need a grant that uses the authorization endpoint');
+        $unauthorized = null;
+
+        foreach ($grantTypes as $grantType) {
+            try {
+                return [null, $grantType->authenticatePushedAuthorizationRequestClient($request)];
+            } catch (OAuthServerException $exception) {
+                // It says nothing about the request if the client may not use this grant
+                if ($exception->getErrorType() !== 'unauthorized_client') {
+                    throw $exception;
+                }
+
+                $unauthorized ??= $exception;
+            }
+        }
+
+        throw $unauthorized
+            ?? new LogicException('Pushed authorization requests need a grant that uses the authorization endpoint');
     }
 
     /**
      * Turn an error of the authorization endpoint into one that can be returned to the client directly.
      */
-    private function toDirectError(OAuthServerException $exception, ServerRequestInterface $request): OAuthServerException
+    private function toDirectError(OAuthServerException $exception): OAuthServerException
     {
         // The client has been authenticated by now. The grants also use this error for a redirect URI that is missing
         // or not registered, for which RFC 9126 section 2.3 suggests invalid_request.
@@ -335,7 +381,6 @@ final class PushedAuthorizationRequestHandler
             $exception
         );
         $directError->setPayload($exception->getPayload());
-        $directError->setServerRequest($request);
 
         return $directError;
     }
@@ -345,6 +390,9 @@ final class PushedAuthorizationRequestHandler
      *
      * PHP keeps only the last value of `name=a&name=b`, so the parameters are taken from the raw body where possible. The
      * parsed body takes precedence if it differs, as it may have been changed on purpose, e.g. by a middleware.
+     *
+     * Repeated parameters are refused (RFC 6749 section 3.1). Otherwise only the last value would be validated, while
+     * others that read the restored request could use the first one.
      *
      * @throws OAuthServerException
      */
@@ -361,7 +409,20 @@ final class PushedAuthorizationRequestHandler
 
             // PHP changes some names, e.g. "a.b" to "a_b" and "a[]" to "a"
             parse_str($pair, $parsed);
-            $rawPairs[array_key_first($parsed) ?? ''][] = $pair;
+            $parsedName = array_key_first($parsed);
+
+            if ($parsedName === null) {
+                continue;
+            }
+
+            if (isset($rawPairs[$parsedName]) && $parsedName !== self::REPEATABLE_PARAMETER) {
+                throw OAuthServerException::invalidRequest(
+                    (string) $parsedName,
+                    'The `' . urlencode((string) $parsedName) . '` parameter must not be repeated'
+                );
+            }
+
+            $rawPairs[$parsedName][] = $pair;
         }
 
         $encoded = [];

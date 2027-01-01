@@ -587,11 +587,6 @@ class OAuthServerException extends Exception
             }
         }
 
-        // Required with this status code, RFC 9110, section 15.5.6
-        if ($this->httpStatusCode === 405) {
-            $headers['Allow'] = 'POST';
-        }
-
         if ($this->dpopChallenge !== null) {
             $headers['WWW-Authenticate'] = isset($headers['WWW-Authenticate'])
                 ? $headers['WWW-Authenticate'] . ', ' . $this->dpopChallenge->toHeaderValue()

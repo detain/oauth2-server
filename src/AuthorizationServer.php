@@ -31,6 +31,7 @@ use League\OAuth2\Server\Repositories\AccessTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\PushedAuthorizationRequestRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
+use League\OAuth2\Server\RequestTypes\AuthenticationRequirementsAwareInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\RequestTypes\PushedAuthorizationRequestAwareInterface;
 use League\OAuth2\Server\ResponseTypes\AbstractResponseType;
@@ -155,7 +156,8 @@ class AuthorizationServer implements EmitterAwareInterface
      * @param DateInterval|null $requestUriTTL How long a request URI can be used to open the authorization page, 5
      *                                         minutes by default. If users have to log in before
      *                                         validateAuthorizationRequest() is called, or if it is called again
-     *                                         afterwards, this includes the time that takes.
+     *                                         afterwards, this includes the time that takes. Requests have to be
+     *                                         completed within another hour.
      *
      * @throws InvalidArgumentException If the lifetime is shorter than a second
      */
@@ -199,6 +201,9 @@ class AuthorizationServer implements EmitterAwareInterface
      * Respond to a pushed authorization request (RFC 9126)
      *
      * The exceptions never contain a redirect: always return their response to the client.
+     *
+     * Limit the rate of this endpoint. Each request stores up to 64 KiB, and a public client is only identified, so anyone
+     * who knows its identifier can send them.
      *
      * @throws OAuthServerException
      */
@@ -280,7 +285,10 @@ class AuthorizationServer implements EmitterAwareInterface
     /**
      * Complete an authorization request
      *
-     * This uses up the request URI of a pushed authorization request, whether the user approved or denied the request.
+     * This uses up the request URI of a pushed authorization request, whether the user approved or denied the request. It
+     * is used up before anything is issued and stays used if completing the request fails after that, so the client then
+     * has to push a new one. Only a missing user or authentication context, and a grant type that is not enabled, are
+     * found out before.
      *
      * @throws OAuthServerException
      */
@@ -293,6 +301,7 @@ class AuthorizationServer implements EmitterAwareInterface
             : null;
 
         if ($pushedRequestUri !== null) {
+            $this->assertCanBeCompleted($authRequest);
             $this->getPushedAuthorizationRequestHandler()->claimRequestUri($pushedRequestUri);
         } elseif (
             // Also checked here, in case the application lost the request URI between the two steps
@@ -378,6 +387,39 @@ class AuthorizationServer implements EmitterAwareInterface
     {
         return $this->pushedAuthorizationRequestHandler
             ?? throw new LogicException('Call enablePushedAuthorizationRequests() to use pushed authorization requests');
+    }
+
+    /**
+     * Find mistakes of the application before the request URI is used up, so that it can complete the request again.
+     *
+     * @throws LogicException
+     */
+    private function assertCanBeCompleted(AuthorizationRequestInterface $authRequest): void
+    {
+        if (!isset($this->enabledGrantTypes[$authRequest->getGrantTypeId()])) {
+            throw new LogicException('The grant type of the authorization request is not enabled');
+        }
+
+        if ($authRequest instanceof AuthenticationRequirementsAwareInterface) {
+            $requirements = $authRequest->getAuthenticationRequirements();
+            $context = $authRequest->getAuthenticationContext();
+
+            // The grant reports this to the client, for which it does not need a user
+            if ($context !== null && $requirements?->isMetBy($context) === false) {
+                return;
+            }
+
+            if ($context === null && $requirements !== null && $authRequest->isAuthorizationApproved()) {
+                throw new LogicException(
+                    'The client has authentication requirements, so setAuthenticationContext() must be called on the'
+                    . ' authorization request before it is completed'
+                );
+            }
+        }
+
+        if ($authRequest->getUser() === null) {
+            throw new LogicException('An instance of UserEntityInterface should be set on the AuthorizationRequest');
+        }
     }
 
     private function clientRequiresPushedAuthorizationRequests(AuthorizationRequestInterface $authRequest): bool
