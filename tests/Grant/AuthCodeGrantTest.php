@@ -84,7 +84,6 @@ class AuthCodeGrantTest extends TestCase
             $cookies = [],
             $queryParams = [
                 'response_type' => 'code',
-                'client_id'     => 'foo',
             ]
         );
 
@@ -357,7 +356,7 @@ class AuthCodeGrantTest extends TestCase
         );
         $grant->setClientRepository($clientRepositoryMock);
 
-        $request = (new ServerRequest())->withQueryParams([
+        $request = (new ServerRequest(['PHP_AUTH_USER' => 'foo']))->withQueryParams([
             'response_type' => 'code',
         ]);
 
