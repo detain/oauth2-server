@@ -85,6 +85,35 @@ class RefreshTokenRepository implements RefreshTokenRepositoryInterface, Refresh
 * If the claim returns `false`, the client gets an `invalid_grant` error.
 * `claimRefreshToken()` is not called if you turned rotation off with `$server->revokeRefreshTokens(false)`.
 
+### Device codes
+
+The device code grant has the same gap. Implement `DeviceCodeClaimRepositoryInterface` on your device code repository:
+
+~~~ php
+use League\OAuth2\Server\Entities\DeviceCodeEntityInterface;
+use League\OAuth2\Server\Repositories\DeviceCodeClaimRepositoryInterface;
+use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
+
+class DeviceCodeRepository implements DeviceCodeRepositoryInterface, DeviceCodeClaimRepositoryInterface
+{
+    public function claimDeviceCode(string $codeId): bool
+    {
+        $statement = $this->pdo->prepare('UPDATE device_codes SET revoked = 1 WHERE id = ? AND revoked = 0');
+        $statement->execute([$codeId]);
+
+        return $statement->rowCount() === 1;
+    }
+
+    // the other methods of DeviceCodeRepositoryInterface
+}
+~~~
+
+The code is claimed when the user has approved the request and the rest of it has been validated. If the claim returns `false`, the client gets an `invalid_request` error. There is no reuse event for device codes.
+
+`persistDeviceCode()` needs care too. It is also called each time the client polls for a pending code, to store the time. The user may approve or deny the request at that moment, so **a poll must not overwrite a stored decision**. When you update an existing code and `getUserIdentifier()` of the entity is `null`, only store the value of `getLastPolledAt()`.
+
+`completeDeviceAuthorizationRequest()` refuses codes that are expired, revoked or already completed by another user. The same user can still change the decision.
+
 ## Reuse events
 
 A code or refresh token that is used twice may have been stolen. The library refuses the second use, but it does not revoke the tokens from the first one. It emits an event, so that you can:
@@ -127,6 +156,32 @@ $grant->setIssuer('https://as.example.com');
 
 If you create an `OAuthServerException` with a redirect URI yourself, add `iss` and `state` to that URI.
 
+## Encryption key
+
+Authorization codes and refresh tokens are encrypted. Use a `\Defuse\Crypto\Key` object as the encryption key and not a string:
+
+~~~ php
+$server = new \League\OAuth2\Server\AuthorizationServer(
+    $clientRepository,
+    $accessTokenRepository,
+    $scopeRepository,
+    $privateKey,
+    \Defuse\Crypto\Key::loadFromAsciiSafeString($encryptionKey)
+);
+~~~
+
+With a string, the real key is derived from it for every single decryption, which is slow on purpose. That takes more than 100 ms of CPU time on a typical server, also for made-up codes and refresh tokens. Anyone who knows the identifier of a public client can send those, so it is a cheap way to overload your server. With a `Key` object it takes a fraction of a millisecond.
+
+See [Installation](/installation/#key-object) for how to generate a key. **Codes and refresh tokens that were encrypted with the string can't be read with the new key**, so after the switch users have to log in to their clients again.
+
+Limit the number of requests to the token, revocation and introspection endpoints as well. The library does not do that.
+
+## Client and user identifiers
+
+A client identifier must never be equal to a user identifier. Access tokens from the client credentials grant have no user, and the resource server then reports the client identifier as `oauth_user_id`. A client that can get an identifier that is also the identifier of a user could act as that user.
+
+Use identifiers that can't overlap, such as UUIDs or a prefix for clients, in particular if clients can choose or register their own. To refuse tokens without a user, compare `oauth_user_id` with `oauth_client_id`.
+
 ## Injecting a clock
 
 The grants calculate and check expiry times with the system time. To use another clock, for example a fixed one in your tests, pass any [PSR-20](https://www.php-fig.org/psr/psr-20/) clock to each grant:
@@ -143,4 +198,4 @@ Only the grants use this clock. The `iat` and `nbf` claims of access tokens, `ex
 * Only register redirect URIs that use `https`, a loopback address or a private scheme of a native app. The library does not check this.
 * Bind access tokens to one API with [resource indicators](/authorization-server/resource-indicators/).
 * Keep access tokens short-lived. They last one hour by default.
-* Protect the login and consent pages against clickjacking, and limit the rate of requests to the token endpoints.
+* Protect the login and consent pages against clickjacking.
