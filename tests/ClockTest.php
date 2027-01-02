@@ -132,6 +132,7 @@ class ClockTest extends TestCase
 
         $this->pushAuthorizationRequest($server);
         $reference = array_key_first($repository->payloads);
+        self::assertNotNull($reference);
         self::assertSame(
             self::NOW + 300,
             ((array) json_decode($repository->payloads[$reference], true))['expires_at'] ?? null
