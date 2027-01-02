@@ -78,6 +78,18 @@ class OAuthServerException extends Exception
     }
 
     /**
+     * Leave the hint out of the response. Unlike a payload without it, this keeps the other members as they are.
+     *
+     * getHint() still returns it.
+     */
+    public function withoutHint(): static
+    {
+        unset($this->payload['hint']);
+
+        return $this;
+    }
+
+    /**
      * Set the server request that is responsible for generating the exception
      */
     public function setServerRequest(ServerRequestInterface $serverRequest): void
@@ -540,7 +552,11 @@ class OAuthServerException extends Exception
                 $this->redirectUri .= (str_contains($this->redirectUri, '?') === false) ? '?' : '&';
             }
 
-            return $response->withStatus(302)->withHeader('Location', $this->redirectUri . http_build_query($payload));
+            return $response
+                ->withStatus(302)
+                ->withHeader('Cache-Control', 'no-store')
+                ->withHeader('Pragma', 'no-cache')
+                ->withHeader('Location', $this->redirectUri . http_build_query($payload));
         }
 
         foreach ($headers as $header => $content) {
@@ -565,6 +581,10 @@ class OAuthServerException extends Exception
     {
         $headers = [
             'Content-type' => 'application/json',
+            // Errors may be about a token or a code, like the responses in RFC 6749, section 5.1. Also, a cached response
+            // would supply an old DPoP nonce (RFC 9449, section 8.2)
+            'Cache-Control' => 'no-store',
+            'Pragma' => 'no-cache',
         ];
 
         // Add "WWW-Authenticate" header
@@ -595,8 +615,6 @@ class OAuthServerException extends Exception
 
         if ($this->dpopNonce !== null) {
             $headers['DPoP-Nonce'] = $this->dpopNonce;
-            // A cached response would supply an old nonce (RFC 9449, section 8.2)
-            $headers['Cache-Control'] = 'no-store';
         }
 
         return $headers;

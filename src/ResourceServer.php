@@ -31,6 +31,8 @@ use function time;
 
 class ResourceServer
 {
+    use ErrorHintTrait;
+
     private CryptKeyInterface $publicKey;
 
     private ?BearerChallenge $bearerChallenge = null;
@@ -92,9 +94,11 @@ class ResourceServer
 
             return $validator->validateAuthorization($request);
         } catch (OAuthServerException $exception) {
-            throw $this->bearerChallenge === null
-                ? $exception
-                : $this->addBearerChallenge($exception, $request, $this->bearerChallenge);
+            throw $this->applyErrorHintOption(
+                $this->bearerChallenge === null
+                    ? $exception
+                    : $this->addBearerChallenge($exception, $request, $this->bearerChallenge)
+            );
         }
     }
 

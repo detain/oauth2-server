@@ -57,6 +57,7 @@ use function strcasecmp;
 class AuthorizationServer implements EmitterAwareInterface
 {
     use EmitterAwarePolyfill;
+    use ErrorHintTrait;
 
     /**
      * @var GrantTypeInterface[]
@@ -217,6 +218,14 @@ class AuthorizationServer implements EmitterAwareInterface
      */
     public function respondToPushedAuthorizationRequest(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
+        return $this->handleErrors(fn (): ResponseInterface => $this->pushAuthorizationRequest($request, $response));
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function pushAuthorizationRequest(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
         $handler = $this->getPushedAuthorizationRequestHandler();
         $dpopProof = $request->hasHeader('DPoP') ? $this->checkDPoPProof($request) : null;
 
@@ -273,7 +282,9 @@ class AuthorizationServer implements EmitterAwareInterface
      */
     public function resolvePushedAuthorizationRequest(ServerRequestInterface $request): ServerRequestInterface
     {
-        return $this->pushedAuthorizationRequestHandler?->restoreRequest($request) ?? $request;
+        return $this->handleErrors(
+            fn (): ServerRequestInterface => $this->pushedAuthorizationRequestHandler?->restoreRequest($request) ?? $request
+        );
     }
 
     /**
@@ -285,6 +296,14 @@ class AuthorizationServer implements EmitterAwareInterface
      * @throws OAuthServerException
      */
     public function validateAuthorizationRequest(ServerRequestInterface $request): AuthorizationRequestInterface
+    {
+        return $this->handleErrors(fn (): AuthorizationRequestInterface => $this->createAuthorizationRequest($request));
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function createAuthorizationRequest(ServerRequestInterface $request): AuthorizationRequestInterface
     {
         $request = $this->resolvePushedAuthorizationRequest($request);
         $pushedRequestUri = PushedAuthorizationRequestHandler::getRequestUri($request);
@@ -331,6 +350,16 @@ class AuthorizationServer implements EmitterAwareInterface
         AuthorizationRequestInterface $authRequest,
         ResponseInterface $response
     ): ResponseInterface {
+        return $this->handleErrors(fn (): ResponseInterface => $this->createAuthorizationResponse($authRequest, $response));
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function createAuthorizationResponse(
+        AuthorizationRequestInterface $authRequest,
+        ResponseInterface $response
+    ): ResponseInterface {
         $pushedRequestUri = $authRequest instanceof PushedAuthorizationRequestAwareInterface
             ? $authRequest->getPushedRequestUri()
             : null;
@@ -369,6 +398,14 @@ class AuthorizationServer implements EmitterAwareInterface
      */
     public function respondToDeviceAuthorizationRequest(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
+        return $this->handleErrors(fn (): ResponseInterface => $this->createDeviceAuthorizationResponse($request, $response));
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function createDeviceAuthorizationResponse(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
         foreach ($this->enabledGrantTypes as $grantType) {
             if ($grantType->canRespondToDeviceAuthorizationRequest($request)) {
                 return $grantType
@@ -385,8 +422,12 @@ class AuthorizationServer implements EmitterAwareInterface
      */
     public function completeDeviceAuthorizationRequest(string $deviceCode, string $userId, bool $userApproved): void
     {
-        $this->enabledGrantTypes['urn:ietf:params:oauth:grant-type:device_code']
-          ->completeDeviceAuthorizationRequest($deviceCode, $userId, $userApproved);
+        $this->handleErrors(
+            function () use ($deviceCode, $userId, $userApproved): void {
+                $this->enabledGrantTypes['urn:ietf:params:oauth:grant-type:device_code']
+                    ->completeDeviceAuthorizationRequest($deviceCode, $userId, $userApproved);
+            }
+        );
     }
 
     /**
@@ -395,6 +436,14 @@ class AuthorizationServer implements EmitterAwareInterface
      * @throws OAuthServerException
      */
     public function respondToAccessTokenRequest(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        return $this->handleErrors(fn (): ResponseInterface => $this->createAccessTokenResponse($request, $response));
+    }
+
+    /**
+     * @throws OAuthServerException
+     */
+    private function createAccessTokenResponse(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         foreach ($this->enabledGrantTypes as $grantType) {
             if (!$grantType->canRespondToAccessTokenRequest($request)) {
@@ -430,6 +479,26 @@ class AuthorizationServer implements EmitterAwareInterface
         }
 
         throw OAuthServerException::unsupportedGrantType();
+    }
+
+    /**
+     * Apply the options for error responses to everything that is thrown.
+     *
+     * @template T
+     *
+     * @param Closure(): T $operation
+     *
+     * @return T
+     *
+     * @throws OAuthServerException
+     */
+    private function handleErrors(Closure $operation): mixed
+    {
+        try {
+            return $operation();
+        } catch (OAuthServerException $exception) {
+            throw $this->applyErrorHintOption($exception);
+        }
     }
 
     /**

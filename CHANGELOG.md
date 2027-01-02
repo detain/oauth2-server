@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AbstractGrant::prepareAccessToken()`, a protected method that is called before an access token is persisted
 - A `LogicException` if a subclass of `AuthCodeGrant`, `ImplicitGrant` or `BearerTokenResponse` that builds its own authorization code, access token or refresh token payload loses the resources, how and when the user authenticated, or the `may_act` claim
 - `AbstractAuthorizeGrant::allowAnyLocalhostPort()` to ignore the port of registered `http://localhost` redirect URIs, as is done for `http://127.0.0.1` and `http://[::1]`, and `AbstractGrant::createRedirectUriValidator()`, a protected method to choose the validator per client
+- `hideErrorHints()` on `AuthorizationServer`, `TokenServer` and `ResourceServer` leaves the `hint` out of error responses, and `OAuthServerException::withoutHint()` does so for one error. `getHint()` still returns it for the log
 
 ### Changed
 
@@ -76,6 +77,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - An authorization code or device code that was issued to another client, and a `redirect_uri` in the token request that differs from the one in the authorization request, are refused with `invalid_grant` (code 10) instead of `invalid_request` (code 3), as RFC 6749 section 5.2 requires
 - `BearerTokenValidator` only accepts an access token in exactly one `Authorization` header with the `Bearer` scheme, in upper or lower case, as `JwtProfileTokenValidator` does. Before, it accepted a token without a scheme, and ignored every header but the first
 - `TokenIntrospectionHandler` reads its response type after it has called `mayIntrospect()`, so that an override can set one that tells the client less about the token
+- Error responses have the headers `Cache-Control: no-store` and `Pragma: no-cache`, like token responses. This includes errors that are sent as a redirect
 
 ### Deprecated
 

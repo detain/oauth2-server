@@ -43,6 +43,7 @@ use SensitiveParameter;
 class TokenServer implements EmitterAwareInterface
 {
     use EmitterAwarePolyfill;
+    use ErrorHintTrait;
 
     private CryptKeyInterface $publicKey;
 
@@ -135,7 +136,11 @@ class TokenServer implements EmitterAwareInterface
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        return $this->getTokenRevocationHandler()->respondToRequest($request, $response);
+        try {
+            return $this->getTokenRevocationHandler()->respondToRequest($request, $response);
+        } catch (OAuthServerException $exception) {
+            throw $this->applyErrorHintOption($exception);
+        }
     }
 
     /**
@@ -147,6 +152,10 @@ class TokenServer implements EmitterAwareInterface
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        return $this->getTokenIntrospectionHandler()->respondToRequest($request, $response);
+        try {
+            return $this->getTokenIntrospectionHandler()->respondToRequest($request, $response);
+        } catch (OAuthServerException $exception) {
+            throw $this->applyErrorHintOption($exception);
+        }
     }
 }
