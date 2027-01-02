@@ -91,6 +91,8 @@ class AuthorizationServer implements EmitterAwareInterface
 
     private ?ClientAssertionValidator $clientAssertionValidator = null;
 
+    private bool $seeOtherRedirects = false;
+
     /**
      * New server instance
      */
@@ -386,9 +388,11 @@ class AuthorizationServer implements EmitterAwareInterface
             $this->getPushedAuthorizationRequestHandler()->claimRequestUri($pushedRequestUri);
         }
 
-        return $grantType
+        $response = $grantType
             ->completeAuthorizationRequest($authRequest)
             ->generateHttpResponse($response);
+
+        return $this->seeOtherRedirects && $response->getStatusCode() === 302 ? $response->withStatus(303) : $response;
     }
 
     /**
@@ -497,8 +501,21 @@ class AuthorizationServer implements EmitterAwareInterface
         try {
             return $operation();
         } catch (OAuthServerException $exception) {
-            throw $this->applyErrorHintOption($exception);
+            throw $this->applyErrorHintOption(
+                $this->seeOtherRedirects ? $exception->withRedirectStatusCode(303) : $exception
+            );
         }
+    }
+
+    /**
+     * Redirect to the client with the status code 303 instead of 302, both with a code and with an error.
+     *
+     * The user usually arrives from a form for the login or the approval. Only 303 is certain to make the browser drop
+     * the form, which must not be sent to the client (RFC 9700, section 4.12).
+     */
+    public function useSeeOtherRedirects(): void
+    {
+        $this->seeOtherRedirects = true;
     }
 
     /**

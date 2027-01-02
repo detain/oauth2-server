@@ -6,6 +6,7 @@ namespace LeagueTests;
 
 use Closure;
 use DateInterval;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationServer;
@@ -17,11 +18,13 @@ use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\DeviceCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
+use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\ResourceServer;
 use League\OAuth2\Server\TokenServer;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\InMemoryAuthCodeRepository;
 use LeagueTests\Stubs\PushedAuthorizationRequestRepository;
+use LeagueTests\Stubs\UserEntity;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -128,6 +131,60 @@ class ErrorResponseOptionsTest extends TestCase
 
         self::assertSame(['no-store'], $response->getHeader('Cache-Control'));
         self::assertSame(['no-cache'], $response->getHeader('Pragma'));
+    }
+
+    public function testRedirectStatusCode(): void
+    {
+        foreach ([302, 303] as $statusCode) {
+            [$server] = $this->createServers();
+
+            if ($statusCode === 303) {
+                $server->useSeeOtherRedirects();
+            }
+
+            $client = new ClientEntity();
+            $client->setIdentifier('client');
+            $client->setRedirectUri(self::REDIRECT_URI);
+            $authorizationRequest = new AuthorizationRequest();
+            $authorizationRequest->setGrantTypeId('authorization_code');
+            $authorizationRequest->setClient($client);
+            $authorizationRequest->setUser(new UserEntity());
+
+            // Refused by the grant, and by the user
+            $errors = [
+                static fn () => $server->validateAuthorizationRequest(
+                    (new ServerRequest())->withQueryParams(['client_id' => 'client', 'response_type' => 'code'])
+                ),
+                static fn () => $server->completeAuthorizationRequest($authorizationRequest, new Response()),
+            ];
+
+            foreach ($errors as $operation) {
+                $response = self::getError($operation, $this->createServers())->generateHttpResponse(new Response());
+
+                self::assertSame($statusCode, $response->getStatusCode());
+                self::assertStringStartsWith(self::REDIRECT_URI . '?', $response->getHeaderLine('Location'));
+            }
+
+            $authorizationRequest->setAuthorizationApproved(true);
+            $response = $server->completeAuthorizationRequest($authorizationRequest, new Response());
+
+            self::assertSame($statusCode, $response->getStatusCode());
+            self::assertStringStartsWith(self::REDIRECT_URI . '?code=', $response->getHeaderLine('Location'));
+
+            // Errors without a redirect keep their status code
+            $exception = self::getError(
+                static fn () => $server->validateAuthorizationRequest(new ServerRequest()),
+                $this->createServers()
+            );
+            self::assertSame(400, $exception->generateHttpResponse(new Response())->getStatusCode());
+        }
+    }
+
+    public function testRedirectStatusCodeThatKeepsTheMethodIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        OAuthServerException::accessDenied(null, self::REDIRECT_URI)->withRedirectStatusCode(307);
     }
 
     /**

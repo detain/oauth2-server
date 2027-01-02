@@ -41,6 +41,8 @@ class OAuthServerException extends Exception
 
     private ?string $dpopNonce = null;
 
+    private int $redirectStatusCode = 302;
+
     /**
      * Throw a new exception.
      */
@@ -553,7 +555,7 @@ class OAuthServerException extends Exception
             }
 
             return $response
-                ->withStatus(302)
+                ->withStatus($this->redirectStatusCode)
                 ->withHeader('Cache-Control', 'no-store')
                 ->withHeader('Pragma', 'no-cache')
                 ->withHeader('Location', $this->redirectUri . http_build_query($payload));
@@ -659,7 +661,7 @@ class OAuthServerException extends Exception
      * Check if the exception has an associated redirect URI.
      *
      * Returns whether the exception includes a redirect, since
-     * getHttpStatusCode() doesn't return a 302 when there's a
+     * getHttpStatusCode() doesn't return a 302 or 303 when there's a
      * redirect enabled. This helps when you want to override local
      * error pages but want to let redirects through.
      */
@@ -682,6 +684,23 @@ class OAuthServerException extends Exception
     public function withRedirectUri(string $redirectUri): static
     {
         $this->redirectUri = $redirectUri;
+
+        return $this;
+    }
+
+    /**
+     * Set the status code of the redirect, if there is one: 302 or 303.
+     *
+     * @throws InvalidArgumentException If browsers might repeat the request at the client, which would get the password
+     *                                  that the user entered (RFC 9700, section 4.12)
+     */
+    public function withRedirectStatusCode(int $statusCode): static
+    {
+        if ($statusCode !== 302 && $statusCode !== 303) {
+            throw new InvalidArgumentException('The status code of a redirect must be 302 or 303');
+        }
+
+        $this->redirectStatusCode = $statusCode;
 
         return $this;
     }
