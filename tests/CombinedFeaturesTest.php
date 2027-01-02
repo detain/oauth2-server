@@ -6,6 +6,7 @@ namespace LeagueTests;
 
 use DateInterval;
 use Defuse\Crypto\Key;
+use InvalidArgumentException;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationServer;
@@ -142,6 +143,58 @@ class CombinedFeaturesTest extends TestCase
         $request = (new ServerRequest())->withHeader('Authorization', 'Bearer ' . $refreshed['access_token']);
         $validated = $this->createResourceServer(self::OTHER_API)->validateAuthenticatedRequest($request);
         self::assertSame([self::OTHER_API], $validated->getAttribute('oauth_audience'));
+    }
+
+    public function testEncryptionKeyCanBeChanged(): void
+    {
+        $server = $this->createServer();
+        $code = $this->authorize($server);
+        $refreshToken = $this->requestToken($server, $this->codeExchange($this->authorize($server)))['refresh_token'];
+
+        $oldKey = $this->encryptionKey;
+        $this->encryptionKey = Key::createNewRandomKey();
+        $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken];
+        $introspect = fn (TokenServer $tokenServer, string $token): mixed => json_decode(
+            (string) $tokenServer->respondToTokenIntrospectionRequest($this->tokenRequest(['token' => $token]), new Response())->getBody(),
+            true
+        )['active'] ?? null;
+
+        // Without the old key everything is invalid
+        $server = $this->createServer();
+        $tokenServer = $this->createTokenServer($this->clients);
+        self::assertSame(
+            'invalid_grant',
+            $this->catchException(fn () => $this->requestToken($server, $this->codeExchange($code)))->getErrorType()
+        );
+        self::assertSame(
+            'invalid_grant',
+            $this->catchException(fn () => $this->requestToken($server, $refresh))->getErrorType()
+        );
+        self::assertFalse($introspect($tokenServer, $refreshToken));
+
+        $server->setPreviousEncryptionKeys([$oldKey]);
+        $tokenServer->setPreviousEncryptionKeys([$oldKey]);
+        // A grant that is enabled later gets the keys too
+        $server->enableGrantType(new RefreshTokenGrant($this->refreshTokens));
+
+        self::assertTrue($introspect($tokenServer, $refreshToken));
+        $this->requestToken($server, $this->codeExchange($code));
+        $newRefreshToken = $this->requestToken($server, $refresh)['refresh_token'];
+
+        // The new refresh token does not need the old key
+        self::assertTrue($introspect($this->createTokenServer($this->clients), $newRefreshToken));
+    }
+
+    public function testEmptyEncryptionKeysAreRefused(): void
+    {
+        foreach ([$this->createServer(), $this->createTokenServer($this->clients)] as $server) {
+            try {
+                $server->setPreviousEncryptionKeys(['']);
+                self::fail('An empty key was accepted');
+            } catch (InvalidArgumentException $exception) {
+                self::assertSame('An encryption key cannot be empty', $exception->getMessage());
+            }
+        }
     }
 
     public function testRejectedResourceDoesNotUseUpCodeOrRefreshToken(): void

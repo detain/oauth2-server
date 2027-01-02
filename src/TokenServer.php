@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace League\OAuth2\Server;
 
 use Defuse\Crypto\Key;
+use InvalidArgumentException;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionAwareInterface;
 use League\OAuth2\Server\ClientAssertion\ClientAssertionValidator;
 use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
@@ -28,6 +29,8 @@ use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
+
+use function in_array;
 
 /**
  * Serves the token revocation (RFC 7009) and token introspection (RFC 7662) endpoints.
@@ -52,6 +55,11 @@ class TokenServer implements EmitterAwareInterface
     private ?TokenHandlerInterface $tokenIntrospectionHandler = null;
 
     private ?ClientAssertionValidator $clientAssertionValidator = null;
+
+    /**
+     * @var array<Key|string>|null
+     */
+    private ?array $previousEncryptionKeys = null;
 
     public function __construct(
         private ClientRepositoryInterface $clientRepository,
@@ -93,6 +101,31 @@ class TokenServer implements EmitterAwareInterface
         $this->clientAssertionValidator = $clientAssertionValidator;
     }
 
+    /**
+     * Go on accepting refresh tokens that were encrypted with these keys, so that the encryption key
+     * can be changed without ending every session. Use the same keys as for AuthorizationServer.
+     *
+     * Remove a key as soon as the last refresh token that was encrypted with it has expired, and right away if somebody
+     * else may have it. All keys are tried for every invalid token, which takes long if they are strings instead of
+     * Key objects.
+     *
+     * This applies to handlers that extend AbstractHandler.
+     *
+     * @param array<Key|string> $keys
+     *
+     * @throws InvalidArgumentException If a key is empty
+     */
+    public function setPreviousEncryptionKeys(
+        #[SensitiveParameter]
+        array $keys
+    ): void {
+        if (in_array('', $keys, true)) {
+            throw new InvalidArgumentException('An encryption key cannot be empty');
+        }
+
+        $this->previousEncryptionKeys = $keys;
+    }
+
     protected function getTokenRevocationHandler(): TokenHandlerInterface
     {
         return $this->configureHandler($this->tokenRevocationHandler ??= new TokenRevocationHandler());
@@ -123,6 +156,10 @@ class TokenServer implements EmitterAwareInterface
         $handler->setPublicKey($this->publicKey);
         $handler->setEmitter($this->getEmitter());
         $handler->setEncryptionKey($this->encryptionKey);
+
+        if ($this->previousEncryptionKeys !== null && $handler instanceof AbstractHandler) {
+            $handler->setPreviousEncryptionKeys($this->previousEncryptionKeys);
+        }
 
         return $handler;
     }

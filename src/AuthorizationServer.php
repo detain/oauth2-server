@@ -97,6 +97,11 @@ class AuthorizationServer implements EmitterAwareInterface
     private bool $resourceRequired = false;
 
     /**
+     * @var array<Key|string>
+     */
+    private array $previousEncryptionKeys = [];
+
+    /**
      * New server instance
      */
     public function __construct(
@@ -152,6 +157,11 @@ class AuthorizationServer implements EmitterAwareInterface
         $grantType->setPrivateKey($this->privateKey);
         $grantType->setEmitter($this->getEmitter());
         $grantType->setEncryptionKey($this->encryptionKey);
+
+        if ($this->previousEncryptionKeys !== []) {
+            $this->passPreviousEncryptionKeys($grantType);
+        }
+
         $grantType->revokeRefreshTokens($this->revokeRefreshTokens);
 
         $this->enabledGrantTypes[$grantType->getIdentifier()] = $grantType;
@@ -615,6 +625,43 @@ class AuthorizationServer implements EmitterAwareInterface
     public function revokeRefreshTokens(bool $revokeRefreshTokens): void
     {
         $this->revokeRefreshTokens = $revokeRefreshTokens;
+    }
+
+    /**
+     * Go on accepting authorization codes and refresh tokens that were encrypted with these keys, so that the encryption key
+     * can be changed without ending every session. Everything new is encrypted with the key of the constructor.
+     *
+     * Remove a key as soon as the last refresh token that was encrypted with it has expired, and right away if somebody
+     * else may have it. All keys are tried for every invalid token, which takes long if they are strings instead of
+     * Key objects.
+     *
+     * This applies to all grants that extend AbstractHandler, in any order with enableGrantType(). Use the same keys for
+     * TokenServer.
+     *
+     * @param array<Key|string> $keys
+     *
+     * @throws InvalidArgumentException If a key is empty
+     */
+    public function setPreviousEncryptionKeys(
+        #[SensitiveParameter]
+        array $keys
+    ): void {
+        if (in_array('', $keys, true)) {
+            throw new InvalidArgumentException('An encryption key cannot be empty');
+        }
+
+        $this->previousEncryptionKeys = $keys;
+
+        foreach ($this->enabledGrantTypes as $grantType) {
+            $this->passPreviousEncryptionKeys($grantType);
+        }
+    }
+
+    private function passPreviousEncryptionKeys(GrantTypeInterface $grantType): void
+    {
+        if ($grantType instanceof AbstractHandler) {
+            $grantType->setPreviousEncryptionKeys($this->previousEncryptionKeys);
+        }
     }
 
     /**
