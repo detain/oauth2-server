@@ -195,6 +195,11 @@ class TokenExchangeGrant extends AbstractGrant
             throw OAuthServerException::invalidRequest('subject_token', 'The token exchange is not allowed');
         }
 
+        // The client would take the token for one that is meant for this audience
+        if ($exchange->hasUnreadAudiences()) {
+            throw OAuthServerException::invalidTarget('The requested `audience` is not supported');
+        }
+
         $this->assertSenderConstraint($exchange, $approval);
 
         $userIdentifier = $this->resolveUserIdentifier($exchange, $approval);
@@ -259,6 +264,15 @@ class TokenExchangeGrant extends AbstractGrant
     public function getIdentifier(): string
     {
         return 'urn:ietf:params:oauth:grant-type:token-exchange';
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getRepeatableParameters(): array
+    {
+        // RFC 8693, section 2.1
+        return [...parent::getRepeatableParameters(), 'audience'];
     }
 
     /**

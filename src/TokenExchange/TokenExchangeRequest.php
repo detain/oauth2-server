@@ -21,6 +21,8 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class TokenExchangeRequest
 {
+    private bool $audiencesRead = false;
+
     /**
      * @param list<non-empty-string> $resources
      * @param list<non-empty-string> $audiences
@@ -97,7 +99,19 @@ final class TokenExchangeRequest
      */
     public function getAudiences(): array
     {
+        $this->audiencesRead = true;
+
         return $this->audiences;
+    }
+
+    /**
+     * Whether the client has asked for an audience that nobody has read, which means that it would be ignored
+     *
+     * @internal
+     */
+    public function hasUnreadAudiences(): bool
+    {
+        return $this->audiences !== [] && !$this->audiencesRead;
     }
 
     /**

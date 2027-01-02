@@ -260,6 +260,20 @@ class TokenExchangeGrantTest extends TestCase
     }
 
     /**
+     * A policy that only knows one service
+     *
+     * @return Closure(TokenExchangeRequest): TokenExchangeApproval
+     */
+    private static function mapAudiences(TokenExchangeApproval $approval): Closure
+    {
+        return static function (TokenExchangeRequest $request) use ($approval): TokenExchangeApproval {
+            self::assertNotSame([], [...$request->getAudiences(), ...$request->getResources()]);
+
+            return $approval->withResources([self::API]);
+        };
+    }
+
+    /**
      * @param array<string, mixed> $parameters
      */
     private function assertRefused(string $error, TokenExchangeGrant $grant, array $parameters = []): OAuthServerException
@@ -355,7 +369,7 @@ class TokenExchangeGrantTest extends TestCase
 
     public function testPolicyGetsTheValidatedRequest(): void
     {
-        $this->exchange($this->createGrant(static fn () => TokenExchangeApproval::delegation()->withResources([self::API])), [
+        $this->exchange($this->createGrant(self::mapAudiences(TokenExchangeApproval::delegation())), [
             'actor_token' => JwtFactory::create(['sub' => 'agent', 'aud' => 'frontend', 'jti' => 'actor-jti']),
             'actor_token_type' => TokenType::ACCESS_TOKEN,
             'requested_token_type' => TokenType::ACCESS_TOKEN,
@@ -919,9 +933,25 @@ class TokenExchangeGrantTest extends TestCase
     {
         $this->assertRefused('invalid_target', $this->createGrant(), ['audience' => 'backend']);
 
-        $grant = $this->createGrant(static fn () => TokenExchangeApproval::impersonation()->withResources([self::API]));
+        $grant = $this->createGrant(self::mapAudiences(TokenExchangeApproval::impersonation()));
 
         self::assertSame([self::API], self::getClaims($this->exchange($grant, ['audience' => 'backend']))['resource']);
+    }
+
+    public function testAudienceIsNotIgnored(): void
+    {
+        $approvals = [
+            TokenExchangeApproval::impersonation()->withResources([self::API]),
+            TokenExchangeApproval::impersonation()->withoutResourceRestriction(),
+        ];
+
+        foreach ($approvals as $approval) {
+            $grant = $this->createGrant(static fn () => $approval);
+
+            $this->assertRefused('invalid_target', $grant, ['audience' => 'backend', 'resource' => self::API]);
+            $this->exchange($grant, ['audience' => '', 'resource' => self::API]);
+            $this->persisted = [];
+        }
     }
 
     public function testEntityThatCannotCarryTheResources(): void
@@ -938,7 +968,7 @@ class TokenExchangeGrantTest extends TestCase
 
         $grant = $this->createGrant(static fn () => TokenExchangeApproval::impersonation()->withoutResourceRestriction());
 
-        self::assertArrayNotHasKey('resource', self::getClaims($this->exchange($grant, ['resource' => self::API, 'audience' => 'x'])));
+        self::assertArrayNotHasKey('resource', self::getClaims($this->exchange($grant, ['resource' => self::API])));
     }
 
     public function testRepeatedParameters(): void
@@ -948,7 +978,7 @@ class TokenExchangeGrantTest extends TestCase
         $request = self::createRequest(['audience' => 'b c', 'resource' => self::API])
             ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
             ->withBody((new StreamFactory())->createStream($body));
-        $decide = static fn () => TokenExchangeApproval::impersonation()->withResources([self::API]);
+        $decide = self::mapAudiences(TokenExchangeApproval::impersonation());
 
         $this->createServer($this->createGrant($decide))->respondToAccessTokenRequest($request, new Response());
 
@@ -988,7 +1018,7 @@ class TokenExchangeGrantTest extends TestCase
 
     public function testOnlyAFormIsReadAgain(): void
     {
-        $decide = static fn () => TokenExchangeApproval::impersonation()->withResources([self::API]);
+        $decide = self::mapAudiences(TokenExchangeApproval::impersonation());
         $request = self::createFormRequest(['audience' => 'b'], 'audience=a&audience=b')
             ->withHeader('Content-Type', 'text/plain');
 

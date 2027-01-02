@@ -28,6 +28,9 @@ interface TokenExchangePolicyInterface
      * tokens that were issued to the client of the subject token, for this subject and these resources and
      * audiences, and, if there is an actor token, that this client may use it.
      *
+     * A request with an audience is refused if this method does not call TokenExchangeRequest::getAudiences(), because the
+     * client would not learn that its audience was ignored.
+     *
      * @throws OAuthServerException To refuse with a specific error, such as `invalid_target` or
      *                              `unauthorized_client`. Returning null is an `invalid_request` error.
      */

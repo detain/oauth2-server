@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator` only accepts an access token in exactly one `Authorization` header with the `Bearer` scheme, in upper or lower case, as `JwtProfileTokenValidator` does. Before, it accepted a token without a scheme, and ignored every header but the first
 - `TokenIntrospectionHandler` reads its response type after it has called `mayIntrospect()`, so that an override can set one that tells the client less about the token
 - Error responses have the headers `Cache-Control: no-store` and `Pragma: no-cache`, like token responses. This includes errors that are sent as a redirect
+- Requests to the authorization, token, device authorization, revocation and introspection endpoints with a repeated parameter are refused with `invalid_request`. Only `resource`, and `audience` in a token exchange, may be repeated. Parameters in the array syntax of PHP (`name[]=a&name[]=b`) count as one. Override `AbstractGrant::getRepeatableParameters()` to allow more
+- A token exchange request with an `audience` is refused with `invalid_target` if the policy does not call `TokenExchangeRequest::getAudiences()`, because the audience would be ignored
 
 ### Deprecated
 

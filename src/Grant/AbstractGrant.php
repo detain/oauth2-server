@@ -363,6 +363,17 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     }
 
     /**
+     * The parameters that a request for this grant may have more than once. AuthorizationServer refuses all others that are
+     * repeated, as RFC 6749 requires.
+     *
+     * @return list<string>
+     */
+    public function getRepeatableParameters(): array
+    {
+        return ['resource'];
+    }
+
+    /**
      * The RFC 8707 resources requested with a token request (section 2.2).
      *
      * @throws OAuthServerException

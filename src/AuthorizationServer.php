@@ -337,6 +337,7 @@ class AuthorizationServer implements EmitterAwareInterface
 
         foreach ($this->enabledGrantTypes as $grantType) {
             if ($grantType->canRespondToAuthorizationRequest($request)) {
+                RepeatedParameters::refuseInQuery($request, self::getRepeatableParameters($grantType));
                 $authRequest = $this->withDPoP($grantType)->validateAuthorizationRequest($request);
                 $this->assertDPoPParameterIsKept($request, $authRequest);
                 $this->assertDPoPClientIsSupported($grantType, $authRequest);
@@ -429,6 +430,8 @@ class AuthorizationServer implements EmitterAwareInterface
     {
         foreach ($this->enabledGrantTypes as $grantType) {
             if ($grantType->canRespondToDeviceAuthorizationRequest($request)) {
+                RepeatedParameters::refuseInBody($request, self::getRepeatableParameters($grantType));
+
                 return $grantType
                     ->respondToDeviceAuthorizationRequest($request)
                     ->generateHttpResponse($response);
@@ -471,6 +474,8 @@ class AuthorizationServer implements EmitterAwareInterface
                 continue;
             }
 
+            RepeatedParameters::refuseInBody($request, self::getRepeatableParameters($grantType));
+
             // Grants keep state while they issue a token. In a server that handles several requests at the same time in one
             // process, for example with fibers, it must not end up in the token of another request.
             $grantType = clone $grantType;
@@ -500,6 +505,14 @@ class AuthorizationServer implements EmitterAwareInterface
         }
 
         throw OAuthServerException::unsupportedGrantType();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function getRepeatableParameters(GrantTypeInterface $grantType): array
+    {
+        return $grantType instanceof AbstractGrant ? $grantType->getRepeatableParameters() : ['resource'];
     }
 
     /**

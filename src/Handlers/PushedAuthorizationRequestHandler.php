@@ -20,6 +20,7 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Grant\PushedAuthorizationRequestGrantInterface;
+use League\OAuth2\Server\RepeatedParameters;
 use League\OAuth2\Server\Repositories\PushedAuthorizationRequestRepositoryInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use League\OAuth2\Server\RequestTypes\PushedAuthorizationRequestAwareInterface;
@@ -222,6 +223,8 @@ final class PushedAuthorizationRequestHandler
         if ($requestUri === '') {
             return $request;
         }
+
+        RepeatedParameters::refuseInQuery($request, [self::REPEATABLE_PARAMETER]);
 
         $clientId = $query['client_id'] ?? '';
 

@@ -174,6 +174,8 @@ class TokenServer implements EmitterAwareInterface
         ResponseInterface $response
     ): ResponseInterface {
         try {
+            RepeatedParameters::refuseInBody($request);
+
             return $this->getTokenRevocationHandler()->respondToRequest($request, $response);
         } catch (OAuthServerException $exception) {
             throw $this->applyErrorHintOption($exception);
@@ -190,6 +192,8 @@ class TokenServer implements EmitterAwareInterface
         ResponseInterface $response
     ): ResponseInterface {
         try {
+            RepeatedParameters::refuseInBody($request);
+
             return $this->getTokenIntrospectionHandler()->respondToRequest($request, $response);
         } catch (OAuthServerException $exception) {
             throw $this->applyErrorHintOption($exception);
