@@ -50,6 +50,12 @@ class ClientAuthenticationTest extends TestCase
             'Basic, empty client_id'               => [self::basic('confidential', 'secret'), ['client_id' => ''], 'confidential'],
             // RFC 6749, section 2.3.1: the user name is form-encoded
             'Basic, encoded user name, client_id'  => [self::basic('a%40b+c', 'secret'), ['client_id' => 'a@b c'], 'a@b c'],
+            'Basic, encoded user name'             => [self::basic('a%40b+c', 'secret'), [], 'a@b c'],
+            // "a%40b" is a client too
+            'Basic, percent sign'                  => [self::basic('a%40b', 'secret'), [], 'a%40b'],
+            'Basic, encoded password'              => [self::basic('special', 'p%25+%2B%3A'), [], 'special'],
+            'Basic, password that is not encoded'  => [self::basic('special', 'p% +:'), [], 'special'],
+            'Basic, both encoded'                  => [self::basic('a%40b+c', '%73ecret'), [], 'a@b c'],
             'Basic, blanks around the password'    => [self::basic('confidential', ' secret '), [], 'confidential'],
             'Basic, percent sign, client_id'       => [self::basic('a%40b', 'secret'), ['client_id' => 'a%40b'], 'a%40b'],
             // Authorization is not about the client here, e.g. it was added by a gateway
@@ -89,6 +95,11 @@ class ClientAuthenticationTest extends TestCase
             'Basic, empty password'                => [self::basic('confidential', ''), [], 'Basic realm="OAuth"'],
             'Basic, empty password, client_id'     => [self::basic('confidential', ''), ['client_id' => 'confidential'], 'Basic realm="OAuth"'],
             'Basic, wrong password'                => [self::basic('confidential', 'wrong'), [], 'Basic realm="OAuth"'],
+            'Basic, password encoded twice'        => [self::basic('special', 'p%2525+%252B%253A'), [], 'Basic realm="OAuth"'],
+            'Basic, encoded blank as password'     => [self::basic('confidential', '%20'), [], 'Basic realm="OAuth"'],
+            'Basic, encoded blank as user name'    => [self::basic('%20', 'secret'), [], 'Basic realm="OAuth"'],
+            // Only the header has another encoding than the rest of the request
+            'encoded secret in the body'           => [null, ['client_id' => 'special', 'client_secret' => 'p%25+%2B%3A'], null],
             'Basic, unknown client'                => [self::basic('unknown', 'secret'), [], 'Basic realm="OAuth"'],
             'Basic, empty user name'               => [self::basic('', 'secret'), [], 'Basic realm="OAuth"'],
             'Basic, blank user name'               => [self::basic('  ', 'secret'), [], 'Basic realm="OAuth"'],
@@ -223,7 +234,7 @@ class ClientAuthenticationTest extends TestCase
     {
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
         $clientRepository->method('getClientEntity')->willReturnCallback(static function (string $identifier): ?ClientEntity {
-            if (in_array($identifier, ['', 'unknown', 'a%40b+c'], true)) {
+            if (in_array($identifier, ['', 'unknown', 'a%40b+c', '%20'], true)) {
                 return null;
             }
 
@@ -238,7 +249,11 @@ class ClientAuthenticationTest extends TestCase
         });
         // Lets in a client without a secret, so that the tests notice if the grant leaves this check to the repository
         $clientRepository->method('validateClient')->willReturnCallback(
-            static fn (string $identifier, ?string $secret): bool => in_array($secret, ['secret', '', null], true)
+            static fn (string $identifier, ?string $secret): bool => in_array(
+                $secret,
+                [$identifier === 'special' ? 'p% +:' : 'secret', '', null],
+                true
+            )
         );
 
         return $clientRepository;

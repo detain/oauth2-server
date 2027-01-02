@@ -106,23 +106,55 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
         $this->assertNoClientAssertionRequired($client, $request);
 
         // A missing secret is a failed authentication too (RFC 6749, section 5.2, "no client authentication included")
-        if (
-            $client->isConfidential()
-            && (
-                $clientSecret === ''
-                || $this->clientRepository->validateClient(
-                    $clientId,
-                    $clientSecret,
-                    $this instanceof GrantTypeInterface ? $this->getIdentifier() : null
-                ) === false
-            )
-        ) {
+        if ($client->isConfidential() && !$this->isClientSecretValid($clientId, $clientSecret, $request)) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
 
             throw OAuthServerException::invalidClient($request);
         }
 
         return $refusal === null ? $client : throw $refusal;
+    }
+
+    private function isClientSecretValid(
+        string $clientId,
+        #[SensitiveParameter]
+        string $clientSecret,
+        ServerRequestInterface $request
+    ): bool {
+        if ($clientSecret === '') {
+            return false;
+        }
+
+        $grantType = $this instanceof GrantTypeInterface ? $this->getIdentifier() : null;
+
+        if ($this->clientRepository->validateClient($clientId, $clientSecret, $grantType)) {
+            return true;
+        }
+
+        // In the Basic header the secret should be form-encoded (RFC 6749, section 2.3.1). Many clients do not encode it,
+        // so it is only decoded if it is wrong as it was sent.
+        $decodedSecret = trim(urldecode($clientSecret));
+
+        return $decodedSecret !== ''
+            && $decodedSecret !== $clientSecret
+            && $this->getBasicAuthCredentials($request)[0] !== null
+            && $this->clientRepository->validateClient($clientId, $decodedSecret, $grantType);
+    }
+
+    /**
+     * Get the client identifier from the user name in a Basic header, which should be form-encoded. Like the secret, it
+     * is used as it was sent if that is right.
+     */
+    private function getClientIdFromBasicAuthUser(string $basicAuthUser): string
+    {
+        $clientId = trim($basicAuthUser);
+        $decodedClientId = trim(urldecode($basicAuthUser));
+
+        return $decodedClientId === ''
+            || $decodedClientId === $clientId
+            || $this->clientRepository->getClientEntity($clientId) !== null
+                ? $clientId
+                : $decodedClientId;
     }
 
     /**
@@ -166,6 +198,8 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
      * Gets the client credentials from the request from the request body or
      * the Http Basic Authorization header, but not from both
      *
+     * The secret is returned as it was sent. In the header it may be form-encoded, which validateClient() takes care of.
+     *
      * @return array{0:non-empty-string,1:string}
      *
      * @throws OAuthServerException
@@ -175,7 +209,7 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
         [$basicAuthUser, $basicAuthPassword] = $this->getBasicAuthCredentials($request);
         $basicAuthPassword = trim($basicAuthPassword ?? '');
 
-        $clientId = $this->getRequestParameter('client_id', $request, $basicAuthUser);
+        $clientId = $this->getRequestParameter('client_id', $request);
         $authorizationHeader = $request->getHeaderLine('Authorization');
         // Also finds "Basic" without credentials, followed by a tab, or in a second header
         $isBasic = preg_match('/(?:^|,)\s*Basic(?:\s|,|$)/i', $authorizationHeader) === 1;
@@ -188,6 +222,14 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
 
             throw OAuthServerException::invalidClient($request);
+        }
+
+        if ($clientId === null && $basicAuthUser !== null) {
+            $clientId = $this->getRequestParameter(
+                'client_id',
+                $request,
+                $this->getClientIdFromBasicAuthUser($basicAuthUser)
+            );
         }
 
         if ($clientId === null) {

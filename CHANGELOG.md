@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Authorization codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant` before they are decrypted. Anyone who knew the identifier of a public client could keep a process busy for seconds with a request of a few megabytes
 - A registered redirect URI that cannot be parsed no longer makes authorization requests with a loopback redirect URI fail with an exception of `league/uri`. It is skipped
 - A client is authenticated before the server checks whether it may use the grant. Before, a request without its secret got `unauthorized_client` instead of `invalid_client`, which told anybody that the client exists
+- The client identifier and secret in a Basic header may be form-encoded, as RFC 6749 section 2.3.1 requires. They are only decoded if they are wrong as they were sent, so clients that do not encode them still work. `ClientRepositoryInterface::validateClient()` can be called twice for such a request
 
 ## [9.5.0] - 2026-11-20
 
