@@ -311,7 +311,7 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
      * authorization request, which must have its client and scopes already.
      *
      * @throws OAuthServerException
-     * @throws LogicException When the authorization request or the access token cannot carry what is needed
+     * @throws LogicException       When the authorization request or the access token cannot carry what is needed
      */
     protected function applyAuthenticationRequirements(
         AuthorizationRequestInterface $authorizationRequest,
