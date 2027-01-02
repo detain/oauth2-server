@@ -1422,7 +1422,7 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(3);
+        $this->expectExceptionCode(10);
 
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT10M'));
     }
@@ -1474,7 +1474,7 @@ class AuthCodeGrantTest extends TestCase
         );
 
         $this->expectException(OAuthServerException::class);
-        $this->expectExceptionCode(3);
+        $this->expectExceptionCode(10);
 
         $grant->respondToAccessTokenRequest($request, new StubResponseType(), new DateInterval('PT10M'));
     }

@@ -263,7 +263,7 @@ class DeviceCodeGrant extends AbstractGrant
         }
 
         if ($deviceCodeEntity->getClient()->getIdentifier() !== $client->getIdentifier()) {
-            throw OAuthServerException::invalidRequest('device_code', 'Device code was not issued to this client');
+            throw OAuthServerException::invalidGrant('Device code was not issued to this client');
         }
 
         return $deviceCodeEntity;

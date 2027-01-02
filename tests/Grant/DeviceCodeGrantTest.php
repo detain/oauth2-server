@@ -809,6 +809,44 @@ class DeviceCodeGrantTest extends TestCase
         $grant->respondToAccessTokenRequest($serverRequest, $responseType, new DateInterval('PT5M'));
     }
 
+    public function testDeviceCodeOfAnotherClientIsAnInvalidGrant(): void
+    {
+        $client = new ClientEntity();
+        $client->setIdentifier('foo');
+        $otherClient = new ClientEntity();
+        $otherClient->setIdentifier('bar');
+
+        $clientRepository = self::createStub(ClientRepositoryInterface::class);
+        $clientRepository->method('getClientEntity')->willReturn($client);
+
+        $deviceCode = new DeviceCodeEntity();
+        $deviceCode->setIdentifier('code');
+        $deviceCode->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+        $deviceCode->setClient($otherClient);
+        $deviceCodeRepository = self::createStub(DeviceCodeRepositoryInterface::class);
+        $deviceCodeRepository->method('getDeviceCodeEntityByDeviceCode')->willReturn($deviceCode);
+
+        $grant = new DeviceCodeGrant(
+            $deviceCodeRepository,
+            self::createStub(RefreshTokenRepositoryInterface::class),
+            new DateInterval('PT10M'),
+            'http://foo/bar'
+        );
+        $grant->setClientRepository($clientRepository);
+
+        try {
+            $grant->respondToAccessTokenRequest(
+                (new ServerRequest())->withParsedBody(['client_id' => 'foo', 'device_code' => 'code']),
+                new StubResponseType(),
+                new DateInterval('PT5M')
+            );
+            self::fail('The device code of another client was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_grant', $exception->getErrorType());
+            self::assertSame('Device code was not issued to this client', $exception->getHint());
+        }
+    }
+
     public function testSettingDeviceCodeIntervalRate(): void
     {
         $client = new ClientEntity();

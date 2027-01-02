@@ -360,6 +360,32 @@ class AuthCodeGrantSecurityTest extends TestCase
         ];
     }
 
+    /**
+     * RFC 6749, section 5.2: "does not match the redirection URI used in the authorization request, or was issued to
+     * another client"
+     */
+    public function testCodeOfAnotherRequestIsAnInvalidGrant(): void
+    {
+        $pkce = self::pkcePayload();
+
+        $this->assertInvalidGrant(
+            'Authorization code was not issued to this client',
+            fn () => $this->redeem($this->createGrant(), $this->createTokenRequest(['client_id' => 'bar'] + $pkce))
+        );
+        $this->assertInvalidGrant(
+            'Invalid redirect URI',
+            fn () => $this->redeem($this->createGrant(), $this->createTokenRequest($pkce, ['redirect_uri' => 'https://foo/other']))
+        );
+        $this->assertInvalidGrant(
+            'Invalid redirect URI',
+            fn () => $this->redeem($this->createGrant(), $this->createTokenRequest(['redirect_uri' => null] + $pkce))
+        );
+        $this->assertInvalidRequest(
+            'Check the `redirect_uri` parameter',
+            fn () => $this->redeem($this->createGrant(), $this->createTokenRequest($pkce, ['redirect_uri' => null]))
+        );
+    }
+
     public function testInvalidClientCredentialsDoNotClaimCodeOrReportReuse(): void
     {
         $repository = new ClaimingAuthCodeRepository();

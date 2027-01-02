@@ -379,7 +379,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
         }
 
         if ($authCodePayload->client_id !== $client->getIdentifier()) {
-            throw OAuthServerException::invalidRequest('code', 'Authorization code was not issued to this client');
+            throw OAuthServerException::invalidGrant('Authorization code was not issued to this client');
         }
 
         // The redirect URI is required in this request if it was specified
@@ -391,7 +391,7 @@ class AuthCodeGrant extends AbstractAuthorizeGrant implements AuthorizationEndpo
 
         // If a redirect URI has been provided ensure it matches the stored redirect URI
         if ($redirectUri !== null && $authCodePayload->redirect_uri !== $redirectUri) {
-            throw OAuthServerException::invalidRequest('redirect_uri', 'Invalid redirect URI');
+            throw OAuthServerException::invalidGrant('Invalid redirect URI');
         }
 
         $codeVerifier = $this->getRequestParameter('code_verifier', $request);
