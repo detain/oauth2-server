@@ -44,6 +44,7 @@ use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
 use League\OAuth2\Server\ResponseTypes\DPoPResponseTypeInterface;
 use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use LogicException;
+use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
@@ -55,8 +56,11 @@ use function is_string;
 use function json_decode;
 use function strcasecmp;
 
-class AuthorizationServer implements EmitterAwareInterface
+class AuthorizationServer implements ClockAwareInterface, EmitterAwareInterface
 {
+    use ClockAwareTrait {
+        setClock as private setOwnClock;
+    }
     use EmitterAwarePolyfill;
     use ErrorHintTrait;
 
@@ -157,6 +161,7 @@ class AuthorizationServer implements EmitterAwareInterface
         $grantType->setPrivateKey($this->privateKey);
         $grantType->setEmitter($this->getEmitter());
         $grantType->setEncryptionKey($this->encryptionKey);
+        $this->shareClockWith($grantType);
 
         if ($this->previousEncryptionKeys !== []) {
             $this->passPreviousEncryptionKeys($grantType);
@@ -197,6 +202,7 @@ class AuthorizationServer implements EmitterAwareInterface
             $repository,
             $requestUriTTL ?? new DateInterval('PT5M')
         );
+        $this->shareClockWith($this->pushedAuthorizationRequestHandler);
     }
 
     /**
@@ -481,6 +487,12 @@ class AuthorizationServer implements EmitterAwareInterface
             $grantType = clone $grantType;
 
             $responseType = $this->getResponseType();
+
+            // The grant calculates when the token expires, so its clock has to tell how long that is from now
+            if ($grantType instanceof AbstractGrant) {
+                $grantType->shareClockWith($responseType);
+            }
+
             $accessTokenTTL = $this->grantTypeAccessTokenTTL[$grantType->getIdentifier()];
             $dpopProof = $this->checkDPoPProof($request);
 
@@ -620,6 +632,7 @@ class AuthorizationServer implements EmitterAwareInterface
         }
 
         $responseType->setEncryptionKey($this->encryptionKey);
+        $this->shareClockWith($responseType);
 
         return $responseType;
     }
@@ -638,6 +651,22 @@ class AuthorizationServer implements EmitterAwareInterface
     public function revokeRefreshTokens(bool $revokeRefreshTokens): void
     {
         $this->revokeRefreshTokens = $revokeRefreshTokens;
+    }
+
+    /**
+     * Set the clock for all grants, their responses and pushed authorization requests, in any order with
+     * enableGrantType() and enablePushedAuthorizationRequests(). It replaces the clock of a grant.
+     *
+     * DPoPProofValidator and ClientAssertionValidator get their clock in the constructor. The `iat` and `nbf` claims of
+     * access tokens are always set to the system time, unless the entity does it in another way.
+     */
+    public function setClock(ClockInterface $clock): void
+    {
+        $this->setOwnClock($clock);
+
+        foreach ([...$this->enabledGrantTypes, $this->pushedAuthorizationRequestHandler] as $object) {
+            $this->shareClockWith($object);
+        }
     }
 
     /**

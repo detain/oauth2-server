@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AuthorizationServer::useSeeOtherRedirects()` to redirect from the authorization endpoint with the status code 303 instead of 302, as RFC 9700 section 4.12 recommends, and `OAuthServerException::withRedirectStatusCode()`
 - `AuthorizationServer::requireResource()` and `AbstractGrant::requireResource()` to refuse requests for an access token with `invalid_target` if the client named no RFC 8707 resource and no listener has set one
 - `setPreviousEncryptionKeys()` on `AuthorizationServer` and `TokenServer`, so that authorization codes and refresh tokens stay valid when the encryption key is changed. New ones are always encrypted with the current key
+- `setClock()` on `AuthorizationServer`, `TokenServer`, `ResourceServer`, `BearerTokenValidator`, `JwtProfileTokenValidator` and `IssuedAccessTokenValidator`, described by the new `ClockAwareInterface`. Token introspection, pushed authorization requests, `expires_in` and `ResourceServer::requireAuthentication()` no longer use the system time if a PSR-20 clock was injected. The clock of a grant also decides about the `expires_in` of its response
 
 ### Changed
 

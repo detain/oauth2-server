@@ -25,6 +25,8 @@ use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use Lcobucci\JWT\Validation\Validator;
 use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\DPoP\DPoPTokenBinding;
@@ -56,8 +58,10 @@ use function strtolower;
  * Pass it as the third argument of the ResourceServer. It verifies tokens with
  * the public key given here, not with the one given to the ResourceServer.
  */
-class JwtProfileTokenValidator implements AuthorizationValidatorInterface
+class JwtProfileTokenValidator implements AuthorizationValidatorInterface, ClockAwareInterface
 {
+    use ClockAwareTrait;
+
     /**
      * @var list<Constraint>
      */
@@ -302,7 +306,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
      */
     private function assertValidNow(UnencryptedToken $token): void
     {
-        $now = new DateTimeImmutable();
+        $now = $this->now();
         $latest = $now->add($this->leeway);
 
         if (

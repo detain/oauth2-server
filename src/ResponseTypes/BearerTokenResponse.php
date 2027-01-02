@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace League\OAuth2\Server\ResponseTypes;
 
 use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthenticationContextAwareInterface;
 use League\OAuth2\Server\Entities\DPoPBoundTokenInterface;
@@ -33,10 +35,11 @@ use function implode;
 use function is_array;
 use function json_decode;
 use function json_encode;
-use function time;
 
-class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTypeInterface, GrantedResourcesAwareInterface, IssuedTokenTypeAwareInterface
+class BearerTokenResponse extends AbstractResponseType implements ClockAwareInterface, DPoPResponseTypeInterface, GrantedResourcesAwareInterface, IssuedTokenTypeAwareInterface
 {
+    use ClockAwareTrait;
+
     /**
      * @var non-empty-string|null
      */
@@ -113,7 +116,7 @@ class BearerTokenResponse extends AbstractResponseType implements DPoPResponseTy
 
         $responseParams = [
             'token_type'   => $this->getTokenType(),
-            'expires_in'   => $expireDateTime - time(),
+            'expires_in'   => $expireDateTime - $this->now()->getTimestamp(),
             'access_token' => $this->accessToken->toString(),
         ];
 

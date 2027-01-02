@@ -16,6 +16,8 @@ use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
@@ -46,7 +48,6 @@ use function preg_match;
 use function random_bytes;
 use function strlen;
 use function substr_count;
-use function time;
 use function trim;
 use function urldecode;
 use function urlencode;
@@ -56,8 +57,10 @@ use function urlencode;
  *
  * @internal Use the methods of AuthorizationServer
  */
-final class PushedAuthorizationRequestHandler
+final class PushedAuthorizationRequestHandler implements ClockAwareInterface
 {
+    use ClockAwareTrait;
+
     private const REQUEST_URI_PREFIX = 'urn:ietf:params:oauth:request_uri:';
 
     /**
@@ -94,7 +97,7 @@ final class PushedAuthorizationRequestHandler
         private PushedAuthorizationRequestRepositoryInterface $repository,
         private DateInterval $requestUriTTL
     ) {
-        $now = self::now();
+        $now = $this->getCurrentTime();
 
         if ($now->add($requestUriTTL)->getTimestamp() <= $now->getTimestamp()) {
             throw new InvalidArgumentException('The lifetime of request URIs must be at least one second');
@@ -179,7 +182,7 @@ final class PushedAuthorizationRequestHandler
             $beforeStoring($grantType, $authorizationHttpRequest, $authorizationRequest);
         }
 
-        $now = self::now();
+        $now = $this->getCurrentTime();
         $expiresAt = $now->add($this->requestUriTTL);
         $reference = bin2hex(random_bytes(32));
 
@@ -242,7 +245,7 @@ final class PushedAuthorizationRequestHandler
         // Other request URIs, such as the https URLs of RFC 9101, are refused and never fetched
         $payload = $this->getPayload(is_string($requestUri) ? self::getReference($requestUri) : null);
 
-        if ($payload['client_id'] !== $clientId || $payload['expires_at'] <= time()) {
+        if ($payload['client_id'] !== $clientId || $payload['expires_at'] <= $this->getCurrentTime()->getTimestamp()) {
             throw self::unusableRequestUri();
         }
 
@@ -271,7 +274,7 @@ final class PushedAuthorizationRequestHandler
         // The application may delete expired requests late or not at all
         if (
             $reference === null
-            || $this->getPayload($reference)['expires_at'] + self::COMPLETION_PERIOD <= time()
+            || $this->getPayload($reference)['expires_at'] + self::COMPLETION_PERIOD <= $this->getCurrentTime()->getTimestamp()
             || !$this->repository->claimPushedAuthorizationRequest($reference)
         ) {
             throw self::unusableRequestUri();
@@ -473,9 +476,11 @@ final class PushedAuthorizationRequestHandler
     /**
      * The current time in whole seconds, as the lifetime of a request URI is given in seconds.
      */
-    private static function now(): DateTimeImmutable
+    private function getCurrentTime(): DateTimeImmutable
     {
-        return (new DateTimeImmutable())->setTimestamp(time());
+        $now = $this->now();
+
+        return $now->setTimestamp($now->getTimestamp());
     }
 
     private static function withQuery(ServerRequestInterface $request, string $query): ServerRequestInterface

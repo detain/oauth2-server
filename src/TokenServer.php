@@ -43,8 +43,9 @@ use function in_array;
  * key pair, introspection reports the tokens of the others as active, unless the access token repository treats unknown
  * identifiers as revoked.
  */
-class TokenServer implements EmitterAwareInterface
+class TokenServer implements ClockAwareInterface, EmitterAwareInterface
 {
+    use ClockAwareTrait;
     use EmitterAwarePolyfill;
     use ErrorHintTrait;
 
@@ -156,6 +157,7 @@ class TokenServer implements EmitterAwareInterface
         $handler->setPublicKey($this->publicKey);
         $handler->setEmitter($this->getEmitter());
         $handler->setEncryptionKey($this->encryptionKey);
+        $this->shareClockWith($handler);
 
         if ($this->previousEncryptionKeys !== null && $handler instanceof AbstractHandler) {
             $handler->setPreviousEncryptionKeys($this->previousEncryptionKeys);

@@ -307,6 +307,8 @@ class TokenExchangeGrant extends AbstractGrant
             throw OAuthServerException::invalidRequest($parameter . '_type', 'The token type is not supported');
         }
 
+        $this->shareClockWith($validators[$tokenType]);
+
         try {
             $validated = $validators[$tokenType]->validateToken($token, $request);
         } catch (OAuthServerException $exception) {

@@ -22,6 +22,8 @@ use Error;
 use Exception;
 use League\OAuth2\Server\AbstractHandler;
 use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
@@ -49,7 +51,6 @@ use League\OAuth2\Server\UrlEncodedBody;
 use League\Uri\Exceptions\SyntaxError;
 use League\Uri\Uri;
 use LogicException;
-use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use TypeError;
 
@@ -77,8 +78,9 @@ use function urldecode;
 /**
  * Abstract grant class.
  */
-abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterface, DPoPGrantTypeInterface
+abstract class AbstractGrant extends AbstractHandler implements ClockAwareInterface, GrantTypeInterface, DPoPGrantTypeInterface
 {
+    use ClockAwareTrait;
     use DPoPGrantTrait;
 
     protected const SCOPE_DELIMITER_STRING = ' ';
@@ -125,8 +127,6 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     protected bool $revokeRefreshTokens = true;
 
     private bool $resourceRequired = false;
-
-    private ?ClockInterface $clock = null;
 
     /**
      * The next access token, and the client, user and scopes it was created for. See {@see issueNewAccessToken()}
@@ -206,23 +206,6 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     public function requireResource(): void
     {
         $this->resourceRequired = true;
-    }
-
-    /**
-     * Set the clock used to calculate token expiry times.
-     *
-     * Injecting a PSR-20 clock makes expiry behaviour testable (for example
-     * with a fixed or mocked clock). When no clock is set, the current
-     * system time is used, preserving the previous behaviour.
-     */
-    public function setClock(ClockInterface $clock): void
-    {
-        $this->clock = $clock;
-    }
-
-    protected function now(): DateTimeImmutable
-    {
-        return $this->clock?->now() ?? new DateTimeImmutable();
     }
 
     /**

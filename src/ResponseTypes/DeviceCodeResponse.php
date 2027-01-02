@@ -14,15 +14,18 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\ResponseTypes;
 
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\Entities\DeviceCodeEntityInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 
 use function json_encode;
-use function time;
 
-class DeviceCodeResponse extends AbstractResponseType
+class DeviceCodeResponse extends AbstractResponseType implements ClockAwareInterface
 {
+    use ClockAwareTrait;
+
     protected DeviceCodeEntityInterface $deviceCodeEntity;
     private bool $includeVerificationUriComplete = false;
     private bool $includeInterval = false;
@@ -38,7 +41,7 @@ class DeviceCodeResponse extends AbstractResponseType
             'device_code'      => $this->deviceCodeEntity->getIdentifier(),
             'user_code'        => $this->deviceCodeEntity->getUserCode(),
             'verification_uri' => $this->deviceCodeEntity->getVerificationUri(),
-            'expires_in'       => $expireDateTime - time(),
+            'expires_in'       => $expireDateTime - $this->now()->getTimestamp(),
         ];
 
         if ($this->includeVerificationUriComplete === true) {

@@ -24,7 +24,6 @@ use Psr\Http\Message\ServerRequestInterface;
 
 use function in_array;
 use function is_numeric;
-use function time;
 
 /**
  * Token introspection endpoint (RFC 7662).
@@ -151,7 +150,7 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
         }
 
         if ($tokenType === 'refresh_token') {
-            return $tokenData['expire_time'] >= time()
+            return $tokenData['expire_time'] >= $this->now()->getTimestamp()
                 && $this->isRefreshTokenRevoked($tokenData['refresh_token_id']) === false;
         }
 
@@ -168,7 +167,7 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
      */
     private function isWithinValidityPeriod(array $tokenData): bool
     {
-        $now = time();
+        $now = $this->now()->getTimestamp();
         $expiresAt = $this->getTimestamp($tokenData, 'exp');
         $notBefore = $this->getTimestamp($tokenData, 'nbf');
 

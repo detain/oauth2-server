@@ -27,10 +27,10 @@ use Throwable;
 
 use function in_array;
 use function preg_match;
-use function time;
 
-class ResourceServer
+class ResourceServer implements ClockAwareInterface
 {
+    use ClockAwareTrait;
     use ErrorHintTrait;
 
     private CryptKeyInterface $publicKey;
@@ -62,15 +62,14 @@ class ResourceServer
 
     protected function getAuthorizationValidator(): AuthorizationValidatorInterface
     {
-        if ($this->authorizationValidator instanceof AuthorizationValidatorInterface === false) {
-            $this->authorizationValidator = new BearerTokenValidator($this->accessTokenRepository);
+        $validator = $this->authorizationValidator ??= new BearerTokenValidator($this->accessTokenRepository);
+        $this->shareClockWith($validator);
+
+        if ($validator instanceof BearerTokenValidator) {
+            $validator->setPublicKey($this->publicKey);
         }
 
-        if ($this->authorizationValidator instanceof BearerTokenValidator === true) {
-            $this->authorizationValidator->setPublicKey($this->publicKey);
-        }
-
-        return $this->authorizationValidator;
+        return $validator;
     }
 
     /**
@@ -291,7 +290,7 @@ class ResourceServer
             throw new InvalidArgumentException('The leeway cannot be negative');
         }
 
-        $now = time();
+        $now = $this->now()->getTimestamp();
         $requirements = new AuthenticationRequirements($acrValues, $maxAge, new DateTimeImmutable('@' . ($now - $leeway)));
         $context = AuthenticationContext::fromClaims([
             'acr' => $request->getAttribute('oauth_acr'),

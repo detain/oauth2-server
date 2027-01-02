@@ -95,6 +95,7 @@ class DeviceCodeGrant extends AbstractGrant
         );
 
         $response = new DeviceCodeResponse();
+        $this->shareClockWith($response);
 
         if ($this->includeVerificationUriComplete === true) {
             $response->includeVerificationUriComplete();

@@ -16,6 +16,8 @@ use InvalidArgumentException;
 use League\OAuth2\Server\AbstractHandler;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -28,8 +30,10 @@ use function strlen;
 /**
  * Token lookup shared by the revocation (RFC 7009) and introspection (RFC 7662) endpoints.
  */
-abstract class AbstractTokenHandler extends AbstractHandler implements TokenHandlerInterface
+abstract class AbstractTokenHandler extends AbstractHandler implements ClockAwareInterface, TokenHandlerInterface
 {
+    use ClockAwareTrait;
+
     private const MAX_TOKEN_BYTES = 262144;
 
     private CryptKeyInterface $publicKey;
@@ -56,6 +60,8 @@ abstract class AbstractTokenHandler extends AbstractHandler implements TokenHand
     protected function getBearerTokenValidator(): BearerTokenValidatorInterface
     {
         $validator = $this->bearerTokenValidator ?? $this->createBearerTokenValidator();
+
+        $this->shareClockWith($validator);
 
         if ($validator instanceof BearerTokenValidator) {
             $validator->setPublicKey($this->publicKey);

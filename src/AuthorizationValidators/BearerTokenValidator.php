@@ -25,6 +25,7 @@ use Lcobucci\JWT\Validation\Constraint\LooseValidAt;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\AuthenticationContext;
+use League\OAuth2\Server\ClockAwareInterface;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\DPoP\DPoPTokenBinding;
@@ -41,13 +42,15 @@ use function in_array;
 use function is_string;
 use function strtolower;
 
-class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTokenValidatorInterface
+class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTokenValidatorInterface, ClockAwareInterface
 {
     use CryptTrait;
 
     protected CryptKeyInterface $publicKey;
 
     private Configuration $jwtConfiguration;
+
+    private ?ClockInterface $clock = null;
 
     /**
      * @var string[]
@@ -95,6 +98,18 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
     }
 
     /**
+     * Set the clock that tells whether a token has expired
+     */
+    public function setClock(ClockInterface $clock): void
+    {
+        $this->clock = $clock;
+
+        if (isset($this->publicKey)) {
+            $this->initJwtConfiguration();
+        }
+    }
+
+    /**
      * Accept tokens that are bound to something other than a DPoP key. By default they are rejected, because nobody
      * would notice if the application did not check the binding.
      *
@@ -118,7 +133,7 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
             InMemory::plainText('empty', 'empty')
         );
 
-        $clock = new class () implements ClockInterface {
+        $clock = $this->clock ?? new class () implements ClockInterface {
             public function now(): DateTimeImmutable
             {
                 return new DateTimeImmutable('now', new DateTimeZone(date_default_timezone_get()));

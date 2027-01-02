@@ -22,6 +22,8 @@ use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\UnencryptedToken;
 use Lcobucci\JWT\Validation\Constraint\SignedWith;
 use Lcobucci\JWT\Validation\Validator;
+use League\OAuth2\Server\ClockAwareInterface;
+use League\OAuth2\Server\ClockAwareTrait;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -55,8 +57,10 @@ use function strtolower;
  * different people. Give every issuer its own key pair, or at least set the
  * expected issuer.
  */
-class IssuedAccessTokenValidator implements TokenValidatorInterface
+class IssuedAccessTokenValidator implements ClockAwareInterface, TokenValidatorInterface
 {
+    use ClockAwareTrait;
+
     /**
      * Tokens are decoded before their signature can be verified
      */
@@ -208,7 +212,7 @@ class IssuedAccessTokenValidator implements TokenValidatorInterface
             throw OAuthServerException::accessDenied('Access token could not be verified');
         }
 
-        $now = new DateTimeImmutable();
+        $now = $this->now();
         $latest = $now->add($this->leeway);
 
         if ($jwt->isExpired($now) || !$jwt->hasBeenIssuedBefore($latest) || !$jwt->isMinimumTimeBefore($latest)) {
