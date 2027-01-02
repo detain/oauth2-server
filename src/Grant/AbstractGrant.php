@@ -124,6 +124,8 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
     protected bool $revokeRefreshTokens = true;
 
+    private bool $resourceRequired = false;
+
     private ?ClockInterface $clock = null;
 
     /**
@@ -191,6 +193,19 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
     public function revokeRefreshTokens(bool $willRevoke): void
     {
         $this->revokeRefreshTokens = $willRevoke;
+    }
+
+    /**
+     * Never issue an access token without an RFC 8707 resource, which every resource server would have to accept.
+     *
+     * A request that names none is refused with `invalid_target`, unless a listener for
+     * {@see RequestAccessTokenResourcesEvent} adds a default. So are codes and refresh tokens that were issued without a
+     * resource. This takes precedence over {@see RequestAccessTokenResourcesEvent::removeRestriction()} and
+     * {@see \League\OAuth2\Server\TokenExchange\TokenExchangeApproval::withoutResourceRestriction()}.
+     */
+    public function requireResource(): void
+    {
+        $this->resourceRequired = true;
     }
 
     /**
@@ -420,6 +435,10 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         // An empty list means "unrestricted". A listener that filtered out every resource did not mean that.
         if ($resolved === [] && $resources !== [] && !$event->isRestrictionRemoved()) {
             throw OAuthServerException::invalidTarget('None of the requested resources is allowed', $redirectUri);
+        }
+
+        if ($resolved === [] && $this->resourceRequired) {
+            throw OAuthServerException::invalidTarget('A `resource` is required', $redirectUri);
         }
 
         // Find out now, before the user is asked for consent and before a code or refresh token is used up
@@ -843,6 +862,12 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         }
 
         $this->configureAccessToken($accessToken, $accessTokenTTL, $client, $resources, $this->issuedAuthenticationContext);
+
+        // A grant that does not call resolveResources() gets here without a resource
+        if ($this->resourceRequired && $this->requireResourceSupport($accessToken)->getResources() === []) {
+            throw new LogicException('The access token must be restricted to a resource');
+        }
+
         $this->claimDPoPProof();
 
         while ($maxGenerationAttempts-- > 0) {

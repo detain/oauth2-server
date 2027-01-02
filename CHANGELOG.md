@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `AbstractAuthorizeGrant::allowAnyLocalhostPort()` to ignore the port of registered `http://localhost` redirect URIs, as is done for `http://127.0.0.1` and `http://[::1]`, and `AbstractGrant::createRedirectUriValidator()`, a protected method to choose the validator per client
 - `hideErrorHints()` on `AuthorizationServer`, `TokenServer` and `ResourceServer` leaves the `hint` out of error responses, and `OAuthServerException::withoutHint()` does so for one error. `getHint()` still returns it for the log
 - `AuthorizationServer::useSeeOtherRedirects()` to redirect from the authorization endpoint with the status code 303 instead of 302, as RFC 9700 section 4.12 recommends, and `OAuthServerException::withRedirectStatusCode()`
+- `AuthorizationServer::requireResource()` and `AbstractGrant::requireResource()` to refuse requests for an access token with `invalid_target` if the client named no RFC 8707 resource and no listener has set one
 
 ### Changed
 

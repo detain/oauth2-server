@@ -48,6 +48,7 @@ use LeagueTests\Stubs\AuthCodeEntity;
 use LeagueTests\Stubs\ClientEntity;
 use LeagueTests\Stubs\CryptTraitStub;
 use LeagueTests\Stubs\DeviceCodeEntity;
+use LeagueTests\Stubs\GrantType;
 use LeagueTests\Stubs\RefreshTokenEntity;
 use LeagueTests\Stubs\ResourceRestrictedAccessTokenEntity;
 use LeagueTests\Stubs\ScopeEntity;
@@ -203,6 +204,110 @@ class ResourceIndicatorsTest extends TestCase
             self::fail('The resource was ignored');
         } catch (LogicException) {
             self::assertSame(0, $this->persistedAccessTokens);
+        }
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    #[DataProvider('provideInitialGrants')]
+    public function testRequiredResource(array $body): void
+    {
+        $server = $this->createServer();
+        $server->requireResource();
+
+        foreach ([$body, $body + ['resource' => '']] as $parameters) {
+            self::assertSame('A `resource` is required', $this->assertInvalidTarget($server, $parameters)->getHint());
+        }
+
+        self::assertSame([self::A], $this->resourcesOf($this->requestToken($server, $body + ['resource' => self::A])));
+
+        $this->listen($server, static function (RequestAccessTokenResourcesEvent $event): void {
+            $event->setResources([self::B]);
+        });
+
+        self::assertSame([self::B], $this->resourcesOf($this->requestToken($server, $body)));
+
+        $this->listen($server, static function (RequestAccessTokenResourcesEvent $event): void {
+            $event->removeRestriction();
+        });
+
+        $this->assertInvalidTarget($server, $body + ['resource' => self::A]);
+    }
+
+    public function testRequiredResourceOfAnExistingGrant(): void
+    {
+        $server = $this->createServer();
+        $code = $this->codeExchange($this->authorize($server, []));
+        $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $this->encryptedRefreshToken([])];
+        $server->requireResource();
+
+        $this->assertInvalidTarget($server, $code);
+        $this->assertInvalidTarget($server, $refresh);
+        self::assertSame([], $this->revoked);
+
+        $response = $this->requestToken($server, $this->codeExchange($this->authorize($server, [self::A])));
+        self::assertSame([self::A], $this->resourcesOf($response));
+        self::assertSame([self::A], $this->resourcesOf($this->refresh($server, $response)));
+    }
+
+    #[TestWith(['code'])]
+    #[TestWith(['token'])]
+    public function testRequiredResourceIsMissedBeforeConsent(string $responseType): void
+    {
+        $server = $this->createServer();
+        $server->requireResource();
+
+        try {
+            $server->validateAuthorizationRequest($this->authorizationRequest($responseType, []));
+            self::fail('The request was accepted');
+        } catch (OAuthServerException $exception) {
+            self::assertSame('invalid_target', $exception->getErrorType());
+            self::assertStringStartsWith(self::REDIRECT_URI, (string) $exception->getRedirectUri());
+        }
+    }
+
+    public function testRequiredResourceAppliesToGrantsThatAreEnabledLater(): void
+    {
+        $server = $this->createServer();
+        $server->requireResource();
+        $server->enableGrantType(new ClientCredentialsGrant());
+
+        $this->assertInvalidTarget($server, ['grant_type' => 'client_credentials']);
+
+        $this->expectException(LogicException::class);
+
+        $server->enableGrantType(new GrantType());
+    }
+
+    public function testRequiredResourceNeedsGrantsThatSupportIt(): void
+    {
+        $server = $this->createServer();
+        $server->enableGrantType(new GrantType());
+
+        $this->expectException(LogicException::class);
+
+        $server->requireResource();
+    }
+
+    public function testRequiredResourceCannotBeMissedByACustomGrant(): void
+    {
+        $grant = new class () extends ClientCredentialsGrant {
+            public function issue(ClientEntityInterface $client): AccessTokenEntityInterface
+            {
+                return $this->issueAccessToken(new DateInterval('PT1H'), $client, null);
+            }
+        };
+        $this->createServer()->enableGrantType($grant);
+        $grant->issue(new ClientEntity());
+        self::assertSame(1, $this->persistedAccessTokens);
+        $grant->requireResource();
+
+        try {
+            $grant->issue(new ClientEntity());
+            self::fail('An unrestricted token was issued');
+        } catch (LogicException) {
+            self::assertSame(1, $this->persistedAccessTokens);
         }
     }
 

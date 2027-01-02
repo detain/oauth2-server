@@ -900,6 +900,21 @@ class TokenExchangeGrantTest extends TestCase
         self::assertSame(['https://backend.example.com'], self::getClaims($this->exchange($grant, $parameters))['resource']);
     }
 
+    public function testRequiredResource(): void
+    {
+        $grant = $this->createGrant();
+        $grant->requireResource();
+
+        $this->assertRefused('invalid_target', $grant, []);
+        self::assertSame([self::API], self::getClaims($this->exchange($grant, ['resource' => self::API]))['resource']);
+
+        $this->persisted = [];
+        $grant = $this->createGrant(static fn () => TokenExchangeApproval::impersonation()->withoutResourceRestriction());
+        $grant->requireResource();
+
+        $this->assertRefused('invalid_target', $grant, ['resource' => self::API]);
+    }
+
     public function testAudienceNeedsAMapping(): void
     {
         $this->assertRefused('invalid_target', $this->createGrant(), ['audience' => 'backend']);

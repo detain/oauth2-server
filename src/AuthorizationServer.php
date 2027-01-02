@@ -27,6 +27,7 @@ use League\OAuth2\Server\EventEmitting\EmitterAwareInterface;
 use League\OAuth2\Server\EventEmitting\EmitterAwarePolyfill;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\AbstractAuthorizeGrant;
+use League\OAuth2\Server\Grant\AbstractGrant;
 use League\OAuth2\Server\Grant\DPoPGrantTypeInterface;
 use League\OAuth2\Server\Grant\GrantTypeInterface;
 use League\OAuth2\Server\Handlers\PushedAuthorizationRequestHandler;
@@ -93,6 +94,8 @@ class AuthorizationServer implements EmitterAwareInterface
 
     private bool $seeOtherRedirects = false;
 
+    private bool $resourceRequired = false;
+
     /**
      * New server instance
      */
@@ -136,6 +139,10 @@ class AuthorizationServer implements EmitterAwareInterface
 
         if ($this->clientAssertionValidator !== null) {
             $this->passClientAssertionValidator($grantType, $this->clientAssertionValidator);
+        }
+
+        if ($this->resourceRequired) {
+            self::passResourceRequirement($grantType);
         }
 
         $grantType->setAccessTokenRepository($this->accessTokenRepository);
@@ -608,6 +615,34 @@ class AuthorizationServer implements EmitterAwareInterface
     public function revokeRefreshTokens(bool $revokeRefreshTokens): void
     {
         $this->revokeRefreshTokens = $revokeRefreshTokens;
+    }
+
+    /**
+     * Never issue an access token without an RFC 8707 resource, for all grants, in any order with enableGrantType().
+     *
+     * See {@see AbstractGrant::requireResource()} for what is refused.
+     *
+     * @throws LogicException If a grant does not support it
+     */
+    public function requireResource(): void
+    {
+        foreach ($this->enabledGrantTypes as $grantType) {
+            self::passResourceRequirement($grantType);
+        }
+
+        $this->resourceRequired = true;
+    }
+
+    /**
+     * A grant that knows nothing about the requirement could issue an unrestricted token.
+     */
+    private static function passResourceRequirement(GrantTypeInterface $grantType): void
+    {
+        if (!$grantType instanceof AbstractGrant) {
+            throw new LogicException('The grant type must extend ' . AbstractGrant::class . ' to require a resource');
+        }
+
+        $grantType->requireResource();
     }
 
     /**
