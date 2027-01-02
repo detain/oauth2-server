@@ -726,7 +726,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      * @param list<non-empty-string> $resources
      *
      * @throws OAuthServerException
-     * @throws LogicException If the access token cannot be issued
+     * @throws LogicException       If the access token cannot be issued
      */
     protected function createCheckedAccessToken(
         DateInterval $accessTokenTTL,
