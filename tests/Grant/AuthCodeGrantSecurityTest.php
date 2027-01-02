@@ -102,6 +102,29 @@ class AuthCodeGrantSecurityTest extends TestCase
         self::assertNull($authorizationRequest->getCodeChallenge());
     }
 
+    public function testAnyLocalhostPort(): void
+    {
+        $this->client->setRedirectUri(['https://foo/bar', 'http://localhost/callback']);
+        $redirectUri = 'http://localhost:54321/callback';
+        $request = (new ServerRequest())->withQueryParams([
+            'response_type' => 'code',
+            'client_id'     => 'foo',
+            'redirect_uri'  => $redirectUri,
+        ]);
+        $grant = $this->createGrant();
+
+        $exception = $this->assertRejected(static fn () => $grant->validateAuthorizationRequest($request));
+        self::assertSame('invalid_client', $exception->getErrorType());
+
+        $grant->allowAnyLocalhostPort();
+
+        self::assertSame($redirectUri, $grant->validateAuthorizationRequest($request)->getRedirectUri());
+
+        $request = $request->withQueryParams(['redirect_uri' => 'http://localhost.evil.example:54321/callback'] + $request->getQueryParams());
+        $exception = $this->assertRejected(static fn () => $grant->validateAuthorizationRequest($request));
+        self::assertSame('invalid_client', $exception->getErrorType());
+    }
+
     public function testRequireCodeChallengeForConfidentialClient(): void
     {
         $grant = $this->createGrant();

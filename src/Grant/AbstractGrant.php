@@ -34,6 +34,7 @@ use League\OAuth2\Server\Entities\SelfCheckingAccessTokenInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Exception\UniqueTokenIdentifierConstraintViolationException;
 use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
+use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidatorInterface;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenPolicyInterface;
 use League\OAuth2\Server\Repositories\ScopeRepositoryInterface;
@@ -269,12 +270,20 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
         ClientEntityInterface $client,
         ServerRequestInterface $request
     ): void {
-        $validator = new RedirectUriValidator($client->getRedirectUri());
+        $validator = $this->createRedirectUriValidator($client);
 
         if (!$validator->validateRedirectUri($redirectUri)) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));
             throw OAuthServerException::invalidClient($request);
         }
+    }
+
+    /**
+     * Create the validator for the redirect URIs of a client.
+     */
+    protected function createRedirectUriValidator(ClientEntityInterface $client): RedirectUriValidatorInterface
+    {
+        return new RedirectUriValidator($client->getRedirectUri());
     }
 
     /**

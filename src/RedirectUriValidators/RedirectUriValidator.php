@@ -17,9 +17,15 @@ use League\Uri\Uri;
 
 use function in_array;
 use function is_string;
+use function preg_match;
 
 class RedirectUriValidator implements RedirectUriValidatorInterface
 {
+    /**
+     * Matches the URI as it was sent, because browsers do not agree with every parser on what the host is.
+     */
+    private const LOCALHOST_PATTERN = '/\A(http:\/\/localhost)(?::([1-9]\d{0,4}))?((?:[\/?].*)?)\z/s';
+
     /**
      * @var string[]
      */
@@ -29,8 +35,10 @@ class RedirectUriValidator implements RedirectUriValidatorInterface
      * New validator instance for the given uri
      *
      * @param string[]|string $allowedRedirectUris
+     * @param bool            $allowAnyLocalhostPort Whether the port may also differ for "http://localhost", which
+     *                                               RFC 8252, section 8.3 does not recommend, but many apps use
      */
-    public function __construct(array|string $allowedRedirectUris)
+    public function __construct(array|string $allowedRedirectUris, private bool $allowAnyLocalhostPort = false)
     {
         if (is_string($allowedRedirectUris)) {
             $this->allowedRedirectUris = [$allowedRedirectUris];
@@ -50,7 +58,8 @@ class RedirectUriValidator implements RedirectUriValidatorInterface
             return $this->matchUriExcludingPort($redirectUri);
         }
 
-        return $this->matchExactUri($redirectUri);
+        return $this->matchExactUri($redirectUri)
+            || ($this->allowAnyLocalhostPort && $this->matchLocalhostUriExcludingPort($redirectUri));
     }
 
     /**
@@ -98,6 +107,36 @@ class RedirectUriValidator implements RedirectUriValidatorInterface
         }
 
         return false;
+    }
+
+    /**
+     * Find a match for a "http://localhost" uri among allowed uris. Everything but the port has to be identical
+     */
+    private function matchLocalhostUriExcludingPort(string $redirectUri): bool
+    {
+        $withoutPort = $this->removeLocalhostPort($redirectUri);
+
+        if ($withoutPort === null) {
+            return false;
+        }
+
+        foreach ($this->allowedRedirectUris as $allowedRedirectUri) {
+            if ($withoutPort === $this->removeLocalhostPort($allowedRedirectUri)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return string|null Null if this is not a "http://localhost" uri
+     */
+    private function removeLocalhostPort(string $uri): ?string
+    {
+        return preg_match(self::LOCALHOST_PATTERN, $uri, $matches) === 1 && (int) $matches[2] <= 65535
+            ? $matches[1] . $matches[3]
+            : null;
     }
 
     /**

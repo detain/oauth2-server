@@ -24,6 +24,8 @@ use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ResourceRestrictedTokenInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
+use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidatorInterface;
 use League\OAuth2\Server\RequestTypes\AuthenticationRequirementsAwareInterface;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
@@ -58,6 +60,8 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
     private bool $stepUpAuthenticationEnabled = false;
 
     private ?string $issuer = null;
+
+    private bool $anyLocalhostPortAllowed = false;
 
     /**
      * The authorization request that is being completed, see {@see withAuthorizationRequest()}
@@ -137,6 +141,26 @@ abstract class AbstractAuthorizeGrant extends AbstractGrant implements PushedAut
     public function getIssuer(): ?string
     {
         return $this->issuer;
+    }
+
+    /**
+     * Ignore the port of `http://localhost` redirect URIs, as is always done for `http://127.0.0.1` and `http://[::1]`.
+     *
+     * A native app listens on a port that it only knows once it runs. RFC 8252, section 8.3 wants it to use the IP
+     * address, but many apps register `localhost`. The client has to register the URI, and everything but the port has
+     * to be identical. To allow it for some clients only, override createRedirectUriValidator().
+     */
+    public function allowAnyLocalhostPort(): void
+    {
+        $this->anyLocalhostPortAllowed = true;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    protected function createRedirectUriValidator(ClientEntityInterface $client): RedirectUriValidatorInterface
+    {
+        return new RedirectUriValidator($client->getRedirectUri(), $this->anyLocalhostPortAllowed);
     }
 
     /**
