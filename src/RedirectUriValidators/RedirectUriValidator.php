@@ -12,7 +12,7 @@ declare(strict_types=1);
 
 namespace League\OAuth2\Server\RedirectUriValidators;
 
-use League\Uri\Exceptions\SyntaxError;
+use League\Uri\Contracts\UriException;
 use League\Uri\Uri;
 
 use function in_array;
@@ -62,7 +62,7 @@ class RedirectUriValidator implements RedirectUriValidatorInterface
     {
         try {
             $uri = Uri::new($redirectUri);
-        } catch (SyntaxError $e) {
+        } catch (UriException) {
             return false;
         }
 
@@ -80,14 +80,20 @@ class RedirectUriValidator implements RedirectUriValidatorInterface
 
     /**
      * Find a match among allowed uris, allowing for different port numbers
+     *
+     * An allowed uri that cannot be parsed matches nothing. It must not keep the client from using its other ones.
      */
     private function matchUriExcludingPort(string $redirectUri): bool
     {
         $parsedUrl = $this->parseUrlAndRemovePort($redirectUri);
 
         foreach ($this->allowedRedirectUris as $allowedRedirectUri) {
-            if ($parsedUrl === $this->parseUrlAndRemovePort($allowedRedirectUri)) {
-                return true;
+            try {
+                if ($parsedUrl === $this->parseUrlAndRemovePort($allowedRedirectUri)) {
+                    return true;
+                }
+            } catch (UriException) {
+                continue;
             }
         }
 

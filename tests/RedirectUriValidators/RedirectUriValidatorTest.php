@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LeagueTests\RedirectUriValidators;
 
 use League\OAuth2\Server\RedirectUriValidators\RedirectUriValidator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class RedirectUriValidatorTest extends TestCase
@@ -103,5 +104,26 @@ class RedirectUriValidatorTest extends TestCase
             $validator->validateRedirectUri('com.example.app:/oauth2redirect/example-provider'),
             'An invalid, pre-registered, custom scheme uri was provided'
         );
+    }
+
+    /**
+     * @param list<string> $allowedRedirectUris
+     */
+    #[DataProvider('provideUnparsableRedirectUris')]
+    public function testUnparsableAllowedUriIsSkipped(array $allowedRedirectUris, bool $valid): void
+    {
+        $validator = new RedirectUriValidator($allowedRedirectUris);
+
+        self::assertSame($valid, $validator->validateRedirectUri('http://127.0.0.1:8080/endpoint'));
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, bool}>
+     */
+    public static function provideUnparsableRedirectUris(): iterable
+    {
+        yield 'only an unparsable one' => [['http://['], false];
+        yield 'before a valid one' => [['http://[', 'http://127.0.0.1/endpoint'], true];
+        yield 'before another one' => [['http://ex%zz/', 'http://127.0.0.1/different/endpoint'], false];
     }
 }
