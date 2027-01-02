@@ -39,9 +39,7 @@ use TypeError;
 use function date_default_timezone_get;
 use function in_array;
 use function is_string;
-use function preg_replace;
 use function strtolower;
-use function trim;
 
 class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTokenValidatorInterface
 {
@@ -198,18 +196,7 @@ class BearerTokenValidator implements AuthorizationValidatorInterface, BearerTok
      */
     public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
     {
-        if ($request->hasHeader('authorization') === false) {
-            throw OAuthServerException::accessDenied('Missing "Authorization" header');
-        }
-
-        $header = $request->getHeader('authorization');
-        $jwt = trim((string) preg_replace('/^\s*Bearer\s/i', '', $header[0]));
-
-        if ($jwt === '') {
-            throw OAuthServerException::accessDenied('Missing "Bearer" token');
-        }
-
-        $token = $this->parseVerifiedToken($jwt);
+        $token = $this->parseVerifiedToken(BearerCredentials::getToken($request));
 
         // The audience of an RFC 9068 token is a resource server, which would be reported as the client here
         $claims = $this->getValidatedClaims($token, allowJwtProfile: false);

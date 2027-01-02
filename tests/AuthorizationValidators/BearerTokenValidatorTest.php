@@ -33,6 +33,7 @@ use function json_encode;
 use function openssl_sign;
 use function rtrim;
 use function sprintf;
+use function str_replace;
 use function str_starts_with;
 use function strtr;
 use function time;
@@ -278,6 +279,55 @@ class BearerTokenValidatorTest extends TestCase
         $validRequest = $bearerTokenValidator->validateAuthorization($request);
 
         self::assertArrayHasKey('authorization', $validRequest->getHeaders());
+    }
+
+    /**
+     * @param string|string[] $header TOKEN stands for a valid access token
+     */
+    #[DataProvider('provideOtherCredentials')]
+    public function testNeedsOneHeaderWithTheBearerScheme(string|array $header): void
+    {
+        $validator = new BearerTokenValidator(self::createStub(AccessTokenRepositoryInterface::class));
+        $validator->setPublicKey(new CryptKey('file://' . __DIR__ . '/../Stubs/public.key'));
+
+        $key = InMemory::file(__DIR__ . '/../Stubs/private.key');
+        $token = Configuration::forAsymmetricSigner(new Sha256(), $key, $key)->builder()
+            ->permittedFor('client-id')
+            ->identifiedBy('token-id')
+            ->withClaim('scopes', [])
+            ->getToken(new Sha256(), $key)
+            ->toString();
+
+        $validRequest = (new ServerRequest())->withHeader('Authorization', ' Bearer  ' . $token . ' ');
+        self::assertSame('token-id', $validator->validateAuthorization($validRequest)->getAttribute('oauth_access_token_id'));
+
+        $this->expectExceptionObject(OAuthServerException::accessDenied());
+
+        try {
+            $validator->validateAuthorization(
+                (new ServerRequest())->withHeader('Authorization', str_replace('TOKEN', $token, $header))
+            );
+        } catch (OAuthServerException $exception) {
+            self::assertSame('Missing "Bearer" token', $exception->getHint());
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string|string[]}>
+     */
+    public static function provideOtherCredentials(): iterable
+    {
+        yield 'no scheme' => ['TOKEN'];
+        yield 'another scheme' => ['DPoP TOKEN'];
+        yield 'scheme with the same start' => ['BearerToken TOKEN'];
+        yield 'scheme without a space' => ['BearerTOKEN'];
+        yield 'no token' => ['Bearer'];
+        yield 'blank token' => ['Bearer  '];
+        yield 'two headers' => [['Bearer TOKEN', 'Bearer TOKEN']];
+        yield 'another scheme in the second header' => [['Bearer TOKEN', 'Basic Zm9vOmJhcg==']];
+        yield 'two headers in one' => ['Bearer TOKEN, Bearer TOKEN'];
     }
 
     /**

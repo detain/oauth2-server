@@ -39,14 +39,12 @@ use TypeError;
 use function array_filter;
 use function array_is_list;
 use function array_values;
-use function count;
 use function explode;
 use function in_array;
 use function is_array;
 use function is_float;
 use function is_int;
 use function is_string;
-use function preg_match;
 use function sprintf;
 use function strtolower;
 
@@ -133,7 +131,7 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
      */
     public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
     {
-        $token = $this->parseToken($this->getBearerToken($request));
+        $token = $this->parseToken(BearerCredentials::getToken($request));
 
         $this->assertTokenType($token);
 
@@ -174,25 +172,6 @@ class JwtProfileTokenValidator implements AuthorizationValidatorInterface
         return $token->claims()->has('act')
             ? $request->withAttribute('oauth_actor', $token->claims()->get('act'))
             : $request->withoutAttribute('oauth_actor');
-    }
-
-    /**
-     * @return non-empty-string
-     */
-    private function getBearerToken(ServerRequestInterface $request): string
-    {
-        // Without credentials there is no token to call invalid (RFC 6750, section 3.1)
-        if ($request->hasHeader('authorization') === false) {
-            throw OAuthServerException::accessDenied('Missing "Authorization" header');
-        }
-
-        $header = $request->getHeader('authorization');
-
-        if (count($header) !== 1 || preg_match('/^\s*Bearer\s+(\S+)\s*$/i', $header[0], $matches) !== 1) {
-            throw OAuthServerException::accessDenied('Missing "Bearer" token');
-        }
-
-        return $matches[1];
     }
 
     /**

@@ -200,8 +200,6 @@ class DPoPResourceServerTest extends TestCase
                 [
                     self::createRequest('Bearer ' . $token),
                     self::createRequest('bearer ' . $token),
-                    // The validator accepts a token without a scheme
-                    self::createRequest($token),
                     $this->createBoundRequest($token, scheme: 'Bearer'),
                 ] as $request
             ) {

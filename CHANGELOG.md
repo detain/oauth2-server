@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Requests with a `client_assertion` or `client_assertion_type` parameter that the server cannot use are refused with `invalid_client`. Without a `ClientAssertionValidator` the parameters were ignored before (Issue #556)
 - `AuthorizationServer` runs every token request, and the completion of every authorization request, on a copy of the grant. So requests that one process handles at the same time cannot share the state of a grant
 - An authorization code or device code that was issued to another client, and a `redirect_uri` in the token request that differs from the one in the authorization request, are refused with `invalid_grant` (code 10) instead of `invalid_request` (code 3), as RFC 6749 section 5.2 requires
+- `BearerTokenValidator` only accepts an access token in exactly one `Authorization` header with the `Bearer` scheme, in upper or lower case, as `JwtProfileTokenValidator` does. Before, it accepted a token without a scheme, and ignored every header but the first
 
 ### Deprecated
 
