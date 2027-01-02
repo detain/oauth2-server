@@ -75,6 +75,39 @@ class ClientAuthenticationEndpointsTest extends TestCase
     }
 
     /**
+     * Only the client itself may learn that it exists but must not use the grant.
+     */
+    public function testGrantPermissionIsCheckedAfterTheAuthentication(): void
+    {
+        $request = (new ServerRequest([], [], null, 'POST'));
+        $endpoints = $this->getEndpoints();
+
+        foreach (['token exchange', 'pushed authorization request', 'device authorization'] as $name) {
+            [$handler, $respond] = $endpoints[$name];
+
+            foreach (['without-grants' => 1, 'unknown' => 1] as $clientId => $expectedEvents) {
+                foreach ([[], ['client_secret' => 'wrong']] as $credentials) {
+                    self::assertSame(
+                        ['invalid_client', $expectedEvents],
+                        $this->call($handler, $respond, $request->withParsedBody(['client_id' => $clientId] + $credentials)),
+                        $name
+                    );
+                }
+            }
+
+            self::assertSame(
+                ['unauthorized_client', 0],
+                $this->call(
+                    $handler,
+                    $respond,
+                    $request->withParsedBody(['client_id' => 'without-grants', 'client_secret' => 'secret'])
+                ),
+                $name
+            );
+        }
+    }
+
+    /**
      * @return array<string, array{AbstractHandler, Closure(ServerRequestInterface): mixed}>
      */
     private function getEndpoints(): array
@@ -105,8 +138,17 @@ class ClientAuthenticationEndpointsTest extends TestCase
     private function call(AbstractHandler $handler, Closure $respond, ServerRequestInterface $request): array
     {
         $clientRepository = $this->createMock(ClientRepositoryInterface::class);
-        $clientRepository->method('getClientEntity')->willReturnCallback(static function (string $identifier): ClientEntity {
-            $client = new ClientEntity();
+        $clientRepository->method('getClientEntity')->willReturnCallback(static function (string $identifier): ?ClientEntity {
+            if ($identifier === 'unknown') {
+                return null;
+            }
+
+            $client = $identifier !== 'without-grants' ? new ClientEntity() : new class () extends ClientEntity {
+                public function supportsGrantType(string $grantType): bool
+                {
+                    return false;
+                }
+            };
             $client->setIdentifier($identifier === '' ? 'empty' : $identifier);
 
             if ($identifier !== 'public') {

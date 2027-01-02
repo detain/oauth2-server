@@ -100,6 +100,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - `BearerTokenValidator` rejects other JWTs that are signed with the same key, such as OpenID Connect ID tokens: those without a string as `jti`, which raised a `TypeError`, those without `scopes`, and those without an audience, which raised a PHP warning and set `oauth_client_id` to `null` (Related to issue #857)
 - Authorization codes and refresh tokens with more than 2,097,152 characters are refused with `invalid_grant` before they are decrypted. Anyone who knew the identifier of a public client could keep a process busy for seconds with a request of a few megabytes
 - A registered redirect URI that cannot be parsed no longer makes authorization requests with a loopback redirect URI fail with an exception of `league/uri`. It is skipped
+- A client is authenticated before the server checks whether it may use the grant. Before, a request without its secret got `unauthorized_client` instead of `invalid_client`, which told anybody that the client exists
 
 ## [9.5.0] - 2026-11-20
 

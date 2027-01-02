@@ -85,7 +85,24 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
 
         [$clientId, $clientSecret] = $this->getClientCredentials($request);
 
-        $client = $this->getClientEntityOrFail($clientId, $request);
+        $refusal = null;
+
+        try {
+            $client = $this->getClientEntityOrFail($clientId, $request);
+        } catch (OAuthServerException $exception) {
+            // An error about the client, such as `unauthorized_client`, is only for the client itself. Everybody else is
+            // told that the authentication failed, as for a client that does not exist.
+            $client = $exception->getErrorType() === 'invalid_client' || $exception->getHttpStatusCode() >= 500
+                ? null
+                : $this->clientRepository->getClientEntity($clientId);
+
+            if ($client === null) {
+                throw $exception;
+            }
+
+            $refusal = $exception;
+        }
+
         $this->assertNoClientAssertionRequired($client, $request);
 
         // A missing secret is a failed authentication too (RFC 6749, section 5.2, "no client authentication included")
@@ -105,7 +122,7 @@ abstract class AbstractHandler implements EmitterAwareInterface, ClientAssertion
             throw OAuthServerException::invalidClient($request);
         }
 
-        return $client;
+        return $refusal === null ? $client : throw $refusal;
     }
 
     /**
