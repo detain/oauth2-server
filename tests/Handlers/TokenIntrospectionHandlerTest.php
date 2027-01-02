@@ -10,10 +10,12 @@ use DateTimeImmutable;
 use Laminas\Diactoros\Response;
 use Laminas\Diactoros\ServerRequest;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidatorInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Handlers\TokenIntrospectionHandler;
 use League\OAuth2\Server\Repositories\ClientRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
+use League\OAuth2\Server\ResponseTypes\IntrospectionResponse;
 use League\OAuth2\Server\ResponseTypes\IntrospectionResponseTypeInterface;
 use LeagueTests\Stubs\ClientEntity;
 use LogicException;
@@ -280,6 +282,34 @@ class TokenIntrospectionHandlerTest extends TestCase
             'exp as a boolean' => ['exp', false],
             'nbf as an array' => ['nbf', [1]],
         ];
+    }
+
+    public function testMayIntrospectCanChooseTheResponse(): void
+    {
+        $handler = new class () extends TokenIntrospectionHandler {
+            /**
+             * {@inheritdoc}
+             */
+            protected function mayIntrospect(ClientEntityInterface $client, string $tokenType, array $tokenData): bool
+            {
+                $this->setResponseType(new class () extends IntrospectionResponse {
+                    /**
+                     * {@inheritdoc}
+                     */
+                    public function setTokenData(array $tokenData): void
+                    {
+                        parent::setTokenData(['aud' => $tokenData['aud']]);
+                    }
+                });
+
+                return parent::mayIntrospect($client, $tokenType, $tokenData);
+            }
+        };
+
+        self::assertSame(
+            ['active' => true, 'client_id' => 'client1', 'token_type' => 'Bearer', 'aud' => ['client1']],
+            $this->introspectClaims(['aud' => ['client1'], 'sub' => 'user1'], $handler)
+        );
     }
 
     public function testResponseTypeIsNotSharedBetweenRequests(): void

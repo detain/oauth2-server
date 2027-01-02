@@ -65,10 +65,12 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
     {
         $client = $this->validateClient($request);
         $token = $this->resolveToken($request);
+        $isActive = $token !== null && $this->isActiveFor($client, $token['type'], $token['data'], $request);
 
+        // Not earlier, so that an override of mayIntrospect() can choose a response that tells this client less
         $responseType = $this->getResponseType();
 
-        if ($token !== null && $this->isActiveFor($client, $token['type'], $token['data'], $request)) {
+        if ($isActive) {
             $responseType->setActive(true);
             $responseType->setTokenType($token['type']);
             $responseType->setTokenData($token['data']);
@@ -103,6 +105,9 @@ class TokenIntrospectionHandler extends AbstractTokenHandler
      * Override this method to let a resource server introspect tokens that were issued to other clients.
      * Extend the default rather than replace it, and be careful with refresh tokens: they are of no use to
      * a resource server, which might mistake an active one for an access token.
+     *
+     * To show the client only a part of the token, call setResponseType() here. The handler may be used for more than one
+     * request, so an override that does this has to do it for every client.
      *
      * @param non-empty-string               $tokenType "access_token" or "refresh_token"
      * @param array<non-empty-string, mixed> $tokenData
