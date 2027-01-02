@@ -476,7 +476,8 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
 
     /**
      * Issue an access token that is bound to the given RFC 8707 resources.
-     * Without resources this is {@see issueAccessToken()}.
+     * Without resources this is {@see issueAccessToken()}. If the access token
+     * entity cannot carry the resources, this fails before a token is stored.
      *
      * An override of issueAccessToken() must call the parent, or set the
      * resources itself. Otherwise this throws an exception, but only after the
@@ -487,8 +488,7 @@ abstract class AbstractGrant extends AbstractHandler implements GrantTypeInterfa
      *
      * @throws OAuthServerException
      * @throws UniqueTokenIdentifierConstraintViolationException
-     * @throws LogicException When the access token entity cannot carry the resources, which is checked before
-     *                        the token is persisted, or when an override of issueAccessToken() dropped them
+     * @throws LogicException
      */
     protected function issueResourceRestrictedAccessToken(
         DateInterval $accessTokenTTL,
